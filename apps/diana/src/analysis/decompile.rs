@@ -8,7 +8,7 @@ use diana_decomp::{
 };
 use serde::Serialize;
 
-use super::images::{ImageError, ImageSet, LogicalDex};
+use super::images::{ImageError, ImageRef, ImageSet, LogicalDex};
 use super::request::RequestScope;
 use super::selector::{MethodSelector, Selector, SelectorError};
 
@@ -114,28 +114,7 @@ fn run_presentation(
         ImageSet::resolve(scope, class_selector, super::image_jobs())?
     };
     let selected = images.selection(&selection);
-    // One class request needs one image. The defining image keeps its original
-    // DexId, so published class keys still name the image the locator selected.
-    let defining = DexImage {
-        bytes: {
-            #[cfg(feature = "perf")]
-            let _timer = crate::analysis::perf::Timer::new(&crate::analysis::perf::IMAGE_BYTES_NS);
-            images.bytes(selected.image)?
-        },
-        header_offset: selected.image.header_offset,
-        origin: ImageOrigin {
-            input: InputId(
-                u64::try_from(selected.image.entry.map_or(0, |entry| entry.0))
-                    .map_err(|_| RequestError::PlatformCapacity)?,
-            ),
-        },
-    };
-    let engine = {
-        #[cfg(feature = "perf")]
-        let _timer = crate::analysis::perf::Timer::new(&crate::analysis::perf::ENGINE_OPEN_NS);
-        Engine::focus(defining, selected.image.dex)?
-    }
-    .with_method_jobs(jobs);
+    let engine = focus_engine(&images, selected.image)?.with_method_jobs(jobs);
     let class = ClassKey {
         dex: selected.image.dex,
         class_def: selected.class_def,
@@ -205,6 +184,30 @@ fn run_presentation(
         rendered,
         issues,
     })
+}
+
+pub(super) fn focus_engine<'a>(
+    images: &'a ImageSet<'_>,
+    image: &ImageRef,
+) -> Result<Engine<'a>, DecompileError> {
+    // Keep the original DexId when opening only the defining image.
+    let defining = DexImage {
+        bytes: {
+            #[cfg(feature = "perf")]
+            let _timer = crate::analysis::perf::Timer::new(&crate::analysis::perf::IMAGE_BYTES_NS);
+            images.bytes(image)?
+        },
+        header_offset: image.header_offset,
+        origin: ImageOrigin {
+            input: InputId(
+                u64::try_from(image.entry.map_or(0, |entry| entry.0))
+                    .map_err(|_| RequestError::PlatformCapacity)?,
+            ),
+        },
+    };
+    #[cfg(feature = "perf")]
+    let _timer = crate::analysis::perf::Timer::new(&crate::analysis::perf::ENGINE_OPEN_NS);
+    Ok(Engine::focus(defining, image.dex)?)
 }
 
 fn method_issues(

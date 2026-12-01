@@ -18,6 +18,7 @@ pub(crate) mod export_path;
 pub(crate) mod export_resources;
 pub mod extract;
 pub mod filter;
+pub(crate) mod frida;
 pub mod images;
 pub mod input;
 pub mod jvm;

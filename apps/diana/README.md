@@ -20,6 +20,7 @@ get-method  Decompile one DEX or JVM method
 bytecode    Show the original instructions of one JVM method
 outline-class   Show class members and structured method outlines
 outline-method  Show one method outline, with optional call expansion
+frida-hook  Generate a passive Frida Java agent or list candidate methods
 entries     List physical archive entries
 diff        Compare methods in two DEX or two JVM inputs
 export      Export Java-like sources and archive resources to a new directory
@@ -362,6 +363,47 @@ alongside the following top-level fields.
 
 Check `issues` and the exit status when consuming an outline. Local failures
 can return status 1 after delivering available results.
+
+## Frida Java observation
+
+Use `frida-hook` with an APK or standalone DEX. Use `--list` with a class
+selector to see each original method's `at`, kind, signature and eligibility.
+Generate an agent with one or more method coordinates or complete method
+references from the same original class.
+
+```sh
+diana frida-hook app.apk com.example.Worker --list
+diana frida-hook app.apk 'e0:l0:c12:m34' 'e0:l0:c12:m35' -o hook.js
+```
+
+Use the coordinates from your own listing. Supported targets have an ordinary
+DEX method body and a unique name and parameter list. Constructors, class
+initializers, native, abstract and bridge methods, and names reserved by the
+Frida Java bridge appear with an exclusion reason.
+
+The generated module includes `import Java from 'frida-java-bridge'`. Bundle
+it in a Frida 17+ agent project with `frida-java-bridge` installed. In a project
+with `frida-compile` available, run:
+
+```sh
+frida-compile hook.js -o hook.bundle.js
+```
+
+After loading the bundle, call `installDianaHooks()` when the app reaches the
+relevant screen or operation. To select an already identified loader, call
+`installDianaHooks(loader)` with its Java wrapper. Loading the bundle alone
+leaves the target untouched.
+
+The installer checks for a loaded class name before obtaining one class wrapper
+for the batch. The name check is process-wide. A loaded name does not establish
+the defining loader or guarantee safe initialization. The agent reports
+`use-class`, `resolve-method` and `install-hook` stages and handles JavaScript
+installation failures per method after class lookup. Compare the last stage
+with device logs if ART terminates the process.
+
+Each installed method emits its original coordinate and signature on entry.
+The saved overload receives the original arguments once and preserves the
+return value or exception.
 
 ## Original identity and selection
 

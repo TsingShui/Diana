@@ -8,6 +8,7 @@
 mod diff;
 mod export;
 mod extract_cli;
+mod frida;
 mod get;
 mod jvm_code;
 mod jvm_outline;
@@ -36,6 +37,7 @@ const AFTER_HELP: &str = "Examples:
   diana strings app.apk --filter Authorization
   diana get-class app.apk 'e0:l0:c123'
   diana get-method app.apk 'e0:l0:c123:m45'
+  diana frida-hook app.apk 'e0:l0:c123:m45' -o hook.js
   diana outline-class app.apk 'e0:l0:c123' --call-depth 2
   diana xref app.apk string Authorization
   diana manifest app.apk
@@ -285,6 +287,8 @@ enum Command {
     OutlineClass(outline::ClassArgs),
     /// Show the call tree below one method
     OutlineMethod(outline::OutlineArgs),
+    /// Generate a passive Frida Java agent or list candidate methods
+    FridaHook(frida::HookArgs),
     /// Export Java-like sources by package, archive resources and manifest files
     Export(export::Args),
     /// Write one original entry to -o; --raw keeps binary XML
@@ -426,6 +430,7 @@ pub fn run() -> std::process::ExitCode {
         Command::Tree(args) => tree::run(args),
         Command::OutlineClass(args) => outline::class(args),
         Command::OutlineMethod(args) => outline::method(args),
+        Command::FridaHook(args) => frida::run(args),
         Command::Entries {
             input,
             format,

@@ -18,6 +18,7 @@ Start with the smallest query that answers the question.
 | Read code or follow its callees | `get-method` for one method, `get-class` for a class, `outline-method` or `outline-class` for structure and calls |
 | Find callers or type relationships | `xref` with the relevant reference kind or relationship mode |
 | Inspect archive contents | `entries` for physical files, `manifest` for the manifest, `resources` for resource queries, `extract` for a selected file |
+| Prepare a Frida Java observation agent | `frida-hook --list` for APK/DEX candidates, then `frida-hook` with selected method coordinates |
 | Compare builds or save a source tree | `diff OLD NEW` for method comparisons, `export INPUT -o NEW_DIRECTORY` for bulk recovery |
 
 ## Select an original definition
@@ -100,6 +101,17 @@ or `extend` and add `--recursive` for indirect relationships. Use
 `xref method --relation implementations` or `--relation overrides` to inspect
 declaration relationships. Outline links and reference hits describe evidence
 in the input. Preserve unresolved dispatch and other local uncertainties.
+
+## Prepare a Frida Java observation agent
+
+List candidates with `diana frida-hook INPUT CLASS --list`. Pass the desired
+`at` values from the same class to `diana frida-hook INPUT AT... -o hook.js`.
+The agent imports `frida-java-bridge`. Bundle the module in a Frida 17+
+agent project, then call `installDianaHooks()` after the target class has
+loaded. The optional loader argument accepts an already identified Java class
+loader. The loaded-name check covers the process and may include other loaders.
+Use the installation stage events to locate failures. Call events carry only
+the original method identity.
 
 ## Inspect archives, manifests, and resources
 
