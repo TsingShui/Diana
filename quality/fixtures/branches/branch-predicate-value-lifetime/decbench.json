@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-branch-predicate-value-lifetime",
+  "input": "classes.dex",
+  "input_sha256": "487abc06b0e21d945d92134c08edca48f481bc6d215b13105a4823b333df641a",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "PredicateValueLifetime.java",
+    "PredicateValueLifetime.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LPredicateValueLifetime;->route(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

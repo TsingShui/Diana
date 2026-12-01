@@ -571,6 +571,9 @@ pub enum SemanticNode {
         body: Box<SemanticNode>,
     },
     Switch {
+        /// A region-owned switch has lexical fallthrough. A regionless
+        /// dispatch selects one independent action, with an implicit break
+        /// after normal completion.
         region: Option<RegionId>,
         selector: SemanticOperand<SemanticExpression>,
         cases: Vec<SemanticSwitchCase>,

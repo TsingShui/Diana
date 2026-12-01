@@ -1,0 +1,10 @@
+{"route": [
+  {"id": "original-test-false-after-decrement", "arguments": ["2", "-2", "-1"], "expected": ["-57", "7013"]},
+  {"id": "skipped-event-cannot-throw", "arguments": ["2", "-2", "2"], "expected": ["-57", "7013"]},
+  {"id": "write-arm-throws-before-decrement", "arguments": ["2", "-2", "1"], "expected": ["same-fault", "701"]},
+  {"id": "original-test-true-bypasses-write", "arguments": ["2", "-7", "-1"], "expected": ["-62", "7023"]},
+  {"id": "true-path-throws-from-shared-arm", "arguments": ["2", "-7", "2"], "expected": ["same-fault", "702"]},
+  {"id": "second-test-true-enters-shared-arm", "arguments": ["4", "0", "-1"], "expected": ["33", "70123"]},
+  {"id": "second-test-true-throws", "arguments": ["4", "0", "2"], "expected": ["same-fault", "7012"]},
+  {"id": "both-tests-false", "arguments": ["2", "1", "-1"], "expected": ["23", "7013"]}
+]}

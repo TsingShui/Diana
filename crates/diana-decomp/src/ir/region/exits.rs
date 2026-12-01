@@ -356,6 +356,12 @@ impl<'a> RegionExitAnalysis<'a> {
         transfers: &[RegionTransfer],
         leaves: &mut Vec<RegionLeave>,
     ) -> Result<Range<usize>, RegionInvariantError> {
+        // Parallel edges such as switch labels can enter the same physical
+        // continuation. Preserve one terminal value for that transfer while
+        // keeping a separate RegionEdge for each label. Rebuilding a wrapped
+        // value per label would give the region projection distinct boundaries
+        // for the same destination.
+        let mut terminal_returns: BTreeMap<_, RegionExit> = BTreeMap::new();
         for transfer in transfers {
             let forwarded_cleanup = self.forwarded_cleanup_throw(transfer)?;
             if !transfer.requires_leave(self.cfg) {
@@ -369,15 +375,22 @@ impl<'a> RegionExitAnalysis<'a> {
                 (None, RegionExitKind::FallThrough) => {
                     RegionExit::FallThrough(transfer.destination_block)
                 }
-                (None, RegionExitKind::Return) => self
-                    .terminal_continuation(
-                        transfer.source_block,
-                        self.control_flow.continuation(transfer.destination_block),
-                    )?
-                    .ok_or(RegionInvariantError::InvalidLeaveKind {
-                        block: transfer.source_block,
-                        kind: transfer.exit_kind,
-                    })?,
+                (None, RegionExitKind::Return) => {
+                    let continuation = self.control_flow.continuation(transfer.destination_block);
+                    let key = (transfer.source_block, transfer.target_block, continuation);
+                    match terminal_returns.entry(key) {
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            let exit = self
+                                .terminal_continuation(transfer.source_block, continuation)?
+                                .ok_or(RegionInvariantError::InvalidLeaveKind {
+                                    block: transfer.source_block,
+                                    kind: transfer.exit_kind,
+                                })?;
+                            entry.insert(exit).clone()
+                        }
+                    }
+                }
                 (None, RegionExitKind::Break) => RegionExit::Break,
                 (None, RegionExitKind::Continue) => RegionExit::Continue,
                 (_, kind) => {

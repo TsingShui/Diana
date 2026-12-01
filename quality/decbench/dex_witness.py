@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from operator import add, mul, xor
 from pathlib import Path
 from typing import Callable, Protocol
 from zipfile import BadZipFile, ZipFile
@@ -20,8 +21,10 @@ MAX_ARRAY_LENGTH = 256
 MAX_HANDLERS = 64
 MAX_SCENARIOS = 32
 # Widths supplement the shared ordinary invoke reader, which rejects transfers.
-BRANCHES = {0x28: 1, 0x29: 2, 0x2a: 3, **dict.fromkeys(range(0x32, 0x3e), 2)}
-OTHER_WIDTHS = {0x1d: 1, 0x1e: 1, 0x27: 1, 0x26: 3, 0x2b: 3, 0x2c: 3,
+SWITCH_PAYLOADS = {0x2b: 0x0100, 0x2c: 0x0200}
+BRANCHES = {0x28: 1, 0x29: 2, 0x2a: 3, **dict.fromkeys(SWITCH_PAYLOADS, 3),
+            **dict.fromkeys(range(0x32, 0x3e), 2)}
+OTHER_WIDTHS = {0x1d: 1, 0x1e: 1, 0x27: 1, 0x26: 3,
                 0xfa: 4, 0xfb: 4, 0xfc: 3, 0xfd: 3}
 RESULTS = {0x0a, 0x0b, 0x0c}
 COMPARISONS = {
@@ -35,6 +38,12 @@ COMPARE = {
     "ge": lambda x, y: x >= y,
     "gt": lambda x, y: x > y,
     "le": lambda x, y: x <= y,
+}
+INT_ARITHMETIC = {
+    0x90: add, 0x97: xor,  # 23x
+    0xb0: add, 0xb2: mul,  # 12x /2addr
+    0xd0: add, 0xd2: mul,  # 22s /lit16
+    0xd8: add, 0xda: mul,  # 22b /lit8
 }
 MISSING = object()
 
@@ -91,6 +100,7 @@ class Instruction:
     word: int
     operands: tuple[int, ...]
     target: int | None = None
+    switch_targets: dict[int, int] | None = None
 
     @property
     def opcode(self):
@@ -122,6 +132,10 @@ def signed(value, bits):
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
+def signed_word_pair(words, index):
+    return signed(words[index] | words[index + 1] << 16, 32)
+
+
 def sleb(dex, offset):
     value = 0
     for index in range(5):
@@ -137,16 +151,50 @@ def sleb(dex, offset):
     raise ValueError("malformed signed catch handler count")
 
 
+def switch_payload(words, pc):
+    if pc % 2:
+        raise ValueError(f"unaligned switch payload at code unit {pc}")
+    if pc + 2 > len(words):
+        raise ValueError(f"truncated switch payload at code unit {pc}")
+    count = words[pc + 1]
+    packed = words[pc] == 0x0100
+    width = 4 + 2 * count if packed else 2 + 4 * count
+    if pc + width > len(words):
+        raise ValueError(f"truncated switch payload at code unit {pc}")
+    if packed:
+        first_key = signed_word_pair(words, pc + 2)
+        if first_key + count > 1 << 31:
+            raise ValueError(f"packed switch key range overflows at code unit {pc}")
+        keys = range(first_key, first_key + count)
+        target_start = pc + 4
+    else:
+        target_start = pc + 2 + 2 * count
+        keys = [signed_word_pair(words, index) for index in range(pc + 2, target_start, 2)]
+        if any(left >= right for left, right in zip(keys, keys[1:])):
+            raise ValueError(f"sparse switch keys must be strictly increasing at code unit {pc}")
+    offsets = (signed_word_pair(words, index) for index in range(target_start, pc + width, 2))
+    return width, dict(zip(keys, offsets))
+
+
+def valid_branch_target(decoded, target):
+    return target in decoded and decoded[target].opcode not in RESULTS | {0x0d}
+
+
 def decode_instructions(dex, start, count):
     words = [U16.unpack_from(dex.data, start + index * 2)[0] for index in range(count)]
     decoded = {}
+    payloads = {}
     pc = 0
     while pc < count:
         word = words[pc]
+        if word in SWITCH_PAYLOADS.values():
+            width, offsets = switch_payload(words, pc)
+            payloads[pc] = word, offsets
+            pc += width
+            continue
         opcode = word & 255
         width = WIDTHS.get(opcode) or BRANCHES.get(opcode) or OTHER_WIDTHS.get(opcode)
-        if (width is None or pc + width > count or opcode == 0 and word
-                or opcode in {0x26, 0x2b, 0x2c}):
+        if width is None or pc + width > count or opcode == 0 and word or opcode == 0x26:
             raise Unavailable(f"unsupported or incomplete instruction layout at code unit {pc}")
         operands = tuple(words[pc + 1:pc + width])
         target = None
@@ -155,13 +203,22 @@ def decode_instructions(dex, start, count):
         elif opcode == 0x29 or opcode in COMPARISONS:
             target = pc + signed(operands[0], 16)
         elif opcode == 0x2a:
-            target = pc + signed(operands[0] | operands[1] << 16, 32)
+            target = pc + signed_word_pair(operands, 0)
         decoded[pc] = Instruction(pc, word, operands, target)
         pc += width
-    for instruction in decoded.values():
-        target = instruction.target
-        if target is not None and (target not in decoded or decoded[target].opcode in RESULTS | {0x0d}):
-            raise ValueError(f"invalid branch target at code unit {instruction.pc}")
+    for pc, instruction in decoded.items():
+        payload_kind = SWITCH_PAYLOADS.get(instruction.opcode)
+        if payload_kind is not None:
+            payload = payloads.get(pc + signed_word_pair(instruction.operands, 0))
+            if payload is None or payload[0] != payload_kind:
+                raise ValueError(f"invalid switch payload offset or kind at code unit {pc}")
+            # Case displacements are relative to the switch instruction.
+            targets = {key: pc + offset for key, offset in payload[1].items()}
+            if any(not valid_branch_target(decoded, target) for target in (instruction.next, *targets.values())):
+                raise ValueError(f"invalid switch target at code unit {pc}")
+            decoded[pc] = replace(instruction, switch_targets=targets)
+        elif instruction.target is not None and not valid_branch_target(decoded, instruction.target):
+            raise ValueError(f"invalid branch target at code unit {pc}")
     return decoded
 
 
@@ -361,6 +418,29 @@ class Execution:
             raise Unavailable("object move has no modeled reference input")
         self.store(dest, value)
 
+    def integer_arithmetic(self, instruction):
+        opcode, word, operands = instruction.opcode, instruction.word, instruction.operands
+        if opcode < 0xb0:
+            dest = word >> 8
+            left = self.read(operands[0] & 255)
+            right = self.read(operands[0] >> 8)
+        elif opcode < 0xd0:
+            dest = (word >> 8) & 15
+            left = self.read(dest)
+            right = self.read(word >> 12)
+        elif opcode < 0xd8:
+            dest = (word >> 8) & 15
+            left = self.read(word >> 12)
+            right = signed(operands[0], 16)
+        else:
+            dest = word >> 8
+            left = self.read(operands[0] & 255)
+            right = signed(operands[0] >> 8, 8)
+        if not check_value(left, "I") or not check_value(right, "I"):
+            raise Unavailable("integer arithmetic requires modeled 32-bit integer operands")
+        result = INT_ARITHMETIC[opcode](left, right)
+        self.store(dest, signed(result & 0xffff_ffff, 32))
+
     def invoke(self, instruction):
         target = method_ref(self.program.dex, instruction.operands[0])
         signature = target[2]
@@ -470,6 +550,11 @@ class Execution:
         pc, opcode, word = instruction.pc, instruction.opcode, instruction.word
         if opcode in (0x28, 0x29, 0x2a):
             target = instruction.target
+        elif instruction.switch_targets is not None:
+            key = self.read(word >> 8)
+            if not check_value(key, "I"):
+                raise Unavailable("switch requires a modeled 32-bit integer selector")
+            target = instruction.switch_targets.get(key, instruction.next)
         else:
             if opcode < 0x38:
                 left = self.read((word >> 8) & 15)
@@ -561,6 +646,8 @@ class Execution:
                     self.trace.append({"pc": pc, "op": "read-static", "member": list(target), "value": show_value(value)})
                 elif opcode in INVOKES:
                     self.invoke(instruction)
+                elif opcode in INT_ARITHMETIC:
+                    self.integer_arithmetic(instruction)
                 elif opcode:
                     raise Unavailable(f"unmodeled DEX opcode 0x{opcode:02x} at code unit {pc}")
             except Raised as error:

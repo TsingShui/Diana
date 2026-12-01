@@ -751,7 +751,17 @@ impl<O: CompletionOutcome> CompletionDomain for SemanticCompletionDomain<O> {
         has_default: bool,
         cases: impl IntoIterator<Item = Self::State>,
     ) -> Result<Self::State, Self::Error> {
-        let mut result = Self::State::alternatives(cases);
+        let mut result = CompletionState {
+            normal: false,
+            abrupt: AbruptOutcomes::default(),
+        };
+        for case in cases {
+            // Normal completion of a nonfinal lexical case enters its
+            // neighbor. Every case already contributes its own abrupt exits
+            // because dispatch can reach every case directly.
+            result.normal = case.normal || (region.is_none() && result.normal);
+            result.abrupt.extend(case.abrupt);
+        }
         if let Some(region) = region {
             let has_break = result
                 .abrupt

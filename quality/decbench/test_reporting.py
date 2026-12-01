@@ -1,4 +1,9 @@
 from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from reporting import (
@@ -66,6 +71,47 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(result["summary"]["recovered"], 0)
         self.assertEqual(result["summary"]["coverage_lost"], 1)
 
+    def test_compare_gate_preserves_inventory_when_no_methods_were_found(self):
+        baseline = run(method("j0:m0", check()))
+        baseline["inventory_complete"] = True
+        candidate = deepcopy(baseline)
+        error = {"complete": False, "error": "prepared class archive is missing"}
+        candidate["inputs"].append({
+            "suite": "missing-input", "path": "missing.jar", "sha256": None,
+            "oracle_sha256": "oracle", "inventory": error, "methods": [],
+        })
+        candidate["inventory_complete"] = False
+        comparison = self.run_gate(baseline, candidate)
+        self.assertEqual(comparison["summary"]["unchanged"], 1)
+        missing, = [row for row in comparison["input_coverage"] if row["suite"] == "missing-input"]
+        self.assertEqual(missing["candidate_inventory"], error)
+
+        complete = deepcopy(baseline)
+        complete["inputs"].append({
+            "suite": "empty-input", "path": "empty.jar", "sha256": "empty-bytes",
+            "oracle_sha256": "oracle", "methods": [],
+            "inventory": {"complete": True, "publication": {"items": []}},
+        })
+        comparison = self.run_gate(complete, baseline)
+        self.assertEqual(comparison["summary"]["unchanged"], 1)
+        lost, = [row for row in comparison["input_coverage"] if row["suite"] == "empty-input"]
+        self.assertEqual(lost["baseline_inventory"], {"complete": True})
+        self.assertFalse(lost["candidate"])
+
+    def run_gate(self, baseline, candidate):
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            before, after, output = (directory / name for name in ("before.json", "after.json", "diff.json"))
+            before.write_text(json.dumps(baseline), encoding="utf-8")
+            after.write_text(json.dumps(candidate), encoding="utf-8")
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).resolve().parent), "compare",
+                "--baseline", str(before), "--candidate", str(after),
+                "--gate", "--output", str(output),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            return json.loads(output.read_text(encoding="utf-8"))
+
     def test_changed_expectations_or_missing_digests_make_results_incomparable(self):
         results = [
             compare_reports(
@@ -122,6 +168,25 @@ class ComparisonTest(unittest.TestCase):
             self.assertIn("&lt;script&gt;bad()&lt;/script&gt;", html)
             self.assertIn("href='#method-0'", html)
             self.assertNotIn(text, html)
+
+    def test_html_preserves_original_dex_evidence_with_optional_status(self):
+        cases = (
+            ({"value": "<raw value>"}, "", "&lt;raw value&gt;"),
+            ([{"op": "return"}], "", "&quot;return&quot;"),
+            ({"status": "UNCHECKED", "detail": "<control>"}, " · UNCHECKED", "&lt;control&gt;"),
+            ([], "", "[]"),
+        )
+        for evidence, status_label, excerpt in cases:
+            for comparison in (False, True):
+                with self.subTest(evidence=evidence, comparison=comparison):
+                    baseline = run(method("e0:l0:c0:m0", check()))
+                    candidate = run(method(
+                        "e0:l0:c0:m0", check() | {"original_dex": evidence},
+                    ))
+                    report = compare_reports(baseline, candidate) if comparison else candidate
+                    html = render_report(report)
+                    self.assertIn(f"<summary>Original DEX evidence{status_label}</summary>", html)
+                    self.assertIn(excerpt, html)
 
 
 class SnapshotsTest(unittest.TestCase):

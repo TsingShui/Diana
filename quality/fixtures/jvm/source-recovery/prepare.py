@@ -41,6 +41,7 @@ def prepare(destination, variant="debug"):
         "TypedLocals.java", "EffectSequences.java",
         "OverloadWitness.java",
     )]
+    source_files.append(fixture.parent / "shared-switch-entry" / "SwitchEntry.java")
     classes = destination / "classes"
     subprocess.run(
         compile_command(classes, variant, source_files),

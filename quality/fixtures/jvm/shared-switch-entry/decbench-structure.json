@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "jvm-shared-switch-entry",
+  "prepared": true,
+  "input": "debug/classes/fixture/jvm/SwitchEntry.class",
+  "structure": {
+    "reference": "SwitchEntry.java",
+    "class_at": "j0",
+    "class_member": "Lfixture/jvm/SwitchEntry;"
+  },
+  "methods": [
+    {
+      "at": "j0:m1",
+      "member": "Lfixture/jvm/SwitchEntry;->route(II)I",
+      "structure": true,
+      "issues": []
+    }
+  ]
+}

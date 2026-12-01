@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-return-across-update",
+  "input": "classes.dex",
+  "input_sha256": "2dcbe246c117fa73b15482103184ef7d8abdb215e446e2c5ea2572dd4712c7a3",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "ReturnAcrossUpdate.java",
+    "ReturnAcrossUpdate.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LReturnAcrossUpdate;->route(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "choose": [
+    {"id": "head-falls-into-shared-arm", "arguments": ["10", "0"], "expected": ["13", "712"]},
+    {"id": "direct-entry-keeps-seed", "arguments": ["11", "0"], "expected": ["10", "72"]},
+    {"id": "other-arm", "arguments": ["40", "0"], "expected": ["16", "73"]},
+    {"id": "default-arm", "arguments": ["99", "0"], "expected": ["-1", "74"]},
+    {"id": "head-throws-before-shared-arm", "arguments": ["10", "1"], "expected": ["same-fault", "71"]},
+    {"id": "shared-arm-throws-after-head", "arguments": ["10", "2"], "expected": ["same-fault", "712"]},
+    {"id": "direct-shared-arm-throws", "arguments": ["11", "2"], "expected": ["same-fault", "72"]}
+  ]
+}

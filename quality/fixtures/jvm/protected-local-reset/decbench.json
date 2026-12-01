@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "jvm-protected-local-reset",
+  "prepared": true,
+  "input": "protected-local-reset/reset.jar",
+  "probe": "verify.py",
+  "oracle_files": ["CheckReset.java", "ProtectedReset.java", "ResetEffects.java", "SiblingReset.java"],
+  "methods": [
+    {"at": "j0:m1", "member": "LProtectedReset;->run(I)I", "issues": [], "behavior": true},
+    {"at": "j1:m1", "member": "LSiblingReset;->run(II)I", "issues": [], "behavior": true}
+  ]
+}

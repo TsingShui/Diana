@@ -68,6 +68,26 @@ fn projected_returns_merge_across_cleanup_origins_while_detailed_outcomes_keep_b
 }
 
 #[test]
+fn earlier_case_normal_completion_exits_only_independent_dispatch() {
+    let mut node = switch(
+        true,
+        vec![
+            SemanticNode::Empty,
+            exit(2, SemanticLeaveKind::Return(None)),
+        ],
+    );
+    assert!(!ControlCompletion::normally_completes(&node));
+    assert!(!SemanticCompletion::analyze(&node).can_complete_normally());
+
+    let SemanticNode::Switch { region, .. } = &mut node else {
+        panic!("expected switch");
+    };
+    *region = None;
+    assert!(ControlCompletion::normally_completes(&node));
+    assert!(SemanticCompletion::analyze(&node).can_complete_normally());
+}
+
+#[test]
 fn normal_query_and_projected_completions_preserve_switch_break_and_finally_precedence() {
     for has_default in [false, true] {
         for skip_arm in [false, true] {

@@ -200,6 +200,7 @@ def prepare_corpus(destination: Path) -> None:
             "static-initializer-schedule",
             "generic-overload-binding",
             "null-overload-binding",
+            "protected-local-reset",
         ):
             recipe = ROOT / "quality/fixtures/jvm" / fixture / "verify.py"
             subprocess.run([
@@ -326,9 +327,16 @@ def main() -> int:
                 print(args.output)
             else:
                 print(json.dumps(diff, indent=2))
-            return int(args.gate and (not diff["evaluator_compatible"] or any(
-                diff["summary"][key] for key in ("newly_failing", "coverage_lost", "coverage_changed")
-            )))
+            inventory_lost = any(
+                (row["candidate_inventory"] or {}).get("complete") is False
+                or (not row["candidate"] and (row["baseline_inventory"] or {}).get("complete") is True)
+                for row in diff["input_coverage"]
+            )
+            return int(args.gate and (
+                inventory_lost or not diff["evaluator_compatible"] or any(
+                    diff["summary"][key] for key in ("newly_failing", "coverage_lost", "coverage_changed")
+                )
+            ))
         if args.command == "compare-campaign":
             import corpus_comparison
 

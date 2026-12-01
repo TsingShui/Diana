@@ -117,12 +117,18 @@ impl KnownValues {
                 let body_result = self.branch(body).0;
                 let mut changed = body_result.changed;
                 let mut completes = body_result.completes;
-                for catch in catches {
+                // A handler can start after any write in the protected body.
+                self.forget_statement_writes(body);
+                for catch in catches.iter_mut() {
                     let result = self.branch(&mut catch.body).0;
                     changed |= result.changed;
                     completes |= result.completes;
                 }
                 if let Some(finally) = finally {
+                    // Cleanup can also run after a handler writes a local.
+                    for catch in catches {
+                        self.forget_statement_writes(&catch.body);
+                    }
                     let result = self.rewrite(finally);
                     changed |= result.changed;
                     completes &= result.completes;
@@ -134,8 +140,12 @@ impl KnownValues {
                 self.invalidate(lock);
                 self.rewrite(body)
             }
-            JavaStmt::Labeled { body, .. } => {
-                let result = self.rewrite(body);
+            JavaStmt::Labeled { label, body } => {
+                let mut result = self.rewrite(body);
+                // A break to this label completes the labeled statement, even
+                // when it does not complete the body normally.
+                result.completes =
+                    result.completes || super::normalize::can_break_to_label(body, label);
                 self.values.clear();
                 result
             }
@@ -194,11 +204,16 @@ impl KnownValues {
             } => {
                 self.invalidate(selector);
                 let mut changed = false;
+                let mut fallthrough = (false, BTreeMap::new());
                 for case in cases {
+                    // Each case can start at the dispatch or after the previous
+                    // case. Keep only facts that hold at both reachable entries.
                     let mut branch = Self {
-                        values: self.values.clone(),
+                        values: Self::join((true, self.values.clone()), fallthrough),
                     };
-                    changed |= branch.sequence(&mut case.body).changed;
+                    let result = branch.sequence(&mut case.body);
+                    changed |= result.changed;
+                    fallthrough = (result.completes, branch.values);
                 }
                 self.values.clear();
                 RewriteResult {

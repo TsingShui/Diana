@@ -476,8 +476,11 @@ python3 quality/decbench mine before.json after.json --output findings.json
 
 Report comparison aligns identical input bytes, oracle, original method
 identity and expected check. Changes to the corpus or independent expectations
-are reported as coverage changes. `--gate` rejects newly failing checks and
-lost or incomparable evidence. `mine` uses reports in chronological order to
+are reported as coverage changes. `--gate` rejects newly failing checks,
+lost or incomparable evidence, and incomplete candidate inventories. It also
+requires each completed baseline inventory to remain in the candidate. Input
+coverage records the status and errors even when an input produced no method rows.
+`mine` uses reports in chronological order to
 identify regressions, cases that a peer passes, and cases every measured
 backend still fails. Supply `run --backend NAME` for a CLI-compatible adapter.
 Every backend is independently evaluated before a peer difference becomes a

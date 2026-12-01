@@ -1,0 +1,11 @@
+{"route": [
+  {"id": "updated-to-old-bypass-value", "arguments": ["3", "2", "-1"], "expected": ["2", "701234"]},
+  {"id": "reachable-shared-arm-still-throws", "arguments": ["3", "2", "3"], "expected": ["same-fault", "70123"]},
+  {"id": "update-fault-prevents-shared-arm", "arguments": ["3", "2", "2"], "expected": ["same-fault", "7012"]},
+  {"id": "updated-to-old-direct-entry-value", "arguments": ["4", "-2", "-1"], "expected": ["9", "70124"]},
+  {"id": "skipped-shared-arm-cannot-throw", "arguments": ["4", "-2", "3"], "expected": ["9", "70124"]},
+  {"id": "direct-entry-bypasses-the-write", "arguments": ["1", "-2", "-1"], "expected": ["9", "7034"]},
+  {"id": "direct-entry-shared-fault", "arguments": ["1", "-2", "3"], "expected": ["same-fault", "703"]},
+  {"id": "second-test-bypasses-update-and-tail", "arguments": ["0", "2", "-1"], "expected": ["2", "7014"]},
+  {"id": "update-with-stable-nonzero-result", "arguments": ["7", "2", "-1"], "expected": ["46", "701234"]}
+]}

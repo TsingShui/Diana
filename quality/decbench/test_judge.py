@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import candidates
 import judge
@@ -212,3 +213,36 @@ class MetricReferenceTest(unittest.TestCase):
             before = judge.oracle_hash(suite)
             (folder / "Fixture.java").write_text("class Fixture {}", encoding="utf-8")
             self.assertNotEqual(before, judge.oracle_hash(suite))
+
+    def test_shared_behavior_witness_changes_resume_and_oracle_identity(self):
+        fixtures = judge.QUALITY / "fixtures"
+        suite = judge.read_suite(fixtures / "atoms" / "filled-array-order" / "decbench.json")
+        structure = judge.read_suite(
+            fixtures / "branches" / "branch-switch-packed" / "decbench-structure.json",
+        )
+        structure_hash = judge.oracle_hash(structure)
+        file_digest = judge.file_digest
+
+        def changed_witness_digest(path):
+            return "1" * 64 if path.name == "dex_witness.py" else file_digest(path)
+
+        def evaluate(suite, binary, prepared, timeout):
+            return {
+                "inventory": {"complete": True},
+                "methods": [{"checks": [{"status": "PASS"}]}],
+                "oracle_sha256": judge.oracle_hash(suite),
+            }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            arguments = (suite, root / "diana", "binary", root, 5, root / "checkpoints",
+                         judge.evaluator_fingerprint())
+            with patch.object(judge, "run_suite", side_effect=evaluate) as collect:
+                before = judge.run_or_resume(*arguments)
+                self.assertTrue(judge.run_or_resume(*arguments)["resumed"])
+                with patch.object(judge, "file_digest", side_effect=changed_witness_digest):
+                    after = judge.run_or_resume(*arguments)
+                    self.assertEqual(judge.oracle_hash(structure), structure_hash)
+                self.assertEqual(collect.call_count, 2)
+            self.assertNotIn("resumed", after)
+            self.assertNotEqual(before["oracle_sha256"], after["oracle_sha256"])

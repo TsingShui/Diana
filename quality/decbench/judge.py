@@ -26,6 +26,12 @@ ADAPTERS = {
     "effect_order": ("effect_order", "EffectOrder.java", "local_types.py", "dex_truth.py"),
 }
 METRICS = ("behavior", *ADAPTERS)
+# Shared helpers used by authored behavior probes and their raw DEX witnesses.
+# A fixture's oracle_files lists its own inputs and helper files.
+BEHAVIOR_HELPERS = (
+    "call_bindings.py", "corpus_fields.py", "corpus_models.py", "corpus_oracles.py",
+    "dex_calls.py", "dex_truth.py", "dex_witness.py", "local_types.py", "tool_capture.py",
+)
 
 
 def definitions(suite: dict) -> bool:
@@ -215,6 +221,7 @@ def oracle_hash(suite: dict) -> str:
     files = [manifest]
     if suite.get("probe"):
         files.append(child_path(manifest.parent, suite["probe"]))
+        files.extend(QUALITY / "decbench" / name for name in BEHAVIOR_HELPERS)
     for metric, (module, *helpers) in ADAPTERS.items():
         if metric in suite:
             files += [QUALITY / "decbench" / name for name in (f"{module}.py", *helpers)]

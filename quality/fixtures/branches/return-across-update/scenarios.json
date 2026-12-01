@@ -1,0 +1,100 @@
+{
+  "route": [
+    {
+      "id": "current-and-saved-value",
+      "arguments": [
+        "-5",
+        "0",
+        "-1"
+      ],
+      "expected": [
+        "-38",
+        "701278"
+      ]
+    },
+    {
+      "id": "different-saved-value",
+      "arguments": [
+        "-6",
+        "0",
+        "-1"
+      ],
+      "expected": [
+        "-50",
+        "701278"
+      ]
+    },
+    {
+      "id": "throw-before-update",
+      "arguments": [
+        "-5",
+        "0",
+        "8"
+      ],
+      "expected": [
+        "same-fault",
+        "701278"
+      ]
+    },
+    {
+      "id": "throw-before-copy",
+      "arguments": [
+        "-5",
+        "0",
+        "7"
+      ],
+      "expected": [
+        "same-fault",
+        "70127"
+      ]
+    },
+    {
+      "id": "immediate-return-from-copy",
+      "arguments": [
+        "-2",
+        "4",
+        "-1"
+      ],
+      "expected": [
+        "48",
+        "7067"
+      ]
+    },
+    {
+      "id": "direct-finish",
+      "arguments": [
+        "1",
+        "0",
+        "-1"
+      ],
+      "expected": [
+        "-32",
+        "7069"
+      ]
+    },
+    {
+      "id": "overflow-and-terminal-fault",
+      "arguments": [
+        "-2147483648",
+        "-2147483648",
+        "9"
+      ],
+      "expected": [
+        "same-fault",
+        "701269"
+      ]
+    },
+    {
+      "id": "throw-before-dispatch",
+      "arguments": [
+        "-4",
+        "0",
+        "6"
+      ],
+      "expected": [
+        "same-fault",
+        "706"
+      ]
+    }
+  ]
+}

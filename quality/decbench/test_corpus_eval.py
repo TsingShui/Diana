@@ -32,6 +32,20 @@ RECOVERED = {
 CAPTURE_METHOD = evidence.method
 
 
+class CorpusEvaluatorIdentityTest(unittest.TestCase):
+    def test_jadx_capture_helper_changes_only_the_jadx_fingerprint(self):
+        jadx = corpus_eval.evaluator_fingerprint("jadx", False)
+        diana = corpus_eval.evaluator_fingerprint("diana", False)
+        file_digest = evidence.file_digest
+
+        def changed_capture_digest(path):
+            return "1" * 64 if path.name == "local_types.py" else file_digest(path)
+
+        with patch.object(evidence, "file_digest", side_effect=changed_capture_digest):
+            self.assertNotEqual(corpus_eval.evaluator_fingerprint("jadx", False), jadx)
+            self.assertEqual(corpus_eval.evaluator_fingerprint("diana", False), diana)
+
+
 class CorpusEvaluationTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))

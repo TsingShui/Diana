@@ -358,14 +358,18 @@ impl AvailableCopyAnalysis {
 
 pub(super) struct PhiCopies;
 
-struct SsaCopyResolver<'a> {
+pub(super) struct SsaCopyResolver<'a> {
     cfg: &'a CFG,
     values: &'a SsaValueGraph,
     materialized: &'a BTreeSet<SsaVar>,
 }
 
 impl<'a> SsaCopyResolver<'a> {
-    fn new(cfg: &'a CFG, values: &'a SsaValueGraph, materialized: &'a BTreeSet<SsaVar>) -> Self {
+    pub(super) fn new(
+        cfg: &'a CFG,
+        values: &'a SsaValueGraph,
+        materialized: &'a BTreeSet<SsaVar>,
+    ) -> Self {
         Self {
             cfg,
             values,
@@ -373,7 +377,7 @@ impl<'a> SsaCopyResolver<'a> {
         }
     }
 
-    fn resolve(&self, source: InsnArg) -> InsnArg {
+    pub(super) fn resolve(&self, source: InsnArg) -> InsnArg {
         let InsnArg::Reg(mut register) = source else {
             return source;
         };
@@ -1169,13 +1173,14 @@ impl<'a> NormalCopyPlacement<'a> {
     }
 }
 
-struct SplitEdgeBlock {
-    source: BlockId,
+pub(super) struct SplitEdgeBlock {
+    pub(super) source: BlockId,
     adapter: BlockId,
+    pub(super) destination: BlockId,
 }
 
 impl SplitEdgeBlock {
-    fn analyze(cfg: &CFG, adapter: BlockId) -> Option<Self> {
+    pub(super) fn analyze(cfg: &CFG, adapter: BlockId) -> Option<Self> {
         let block = cfg.block(adapter)?;
         if !block.synthetic
             || !block
@@ -1198,21 +1203,22 @@ impl SplitEdgeBlock {
         if incoming.iter().any(|(_, kind)| kind.is_exception()) {
             return None;
         }
-        let sources = incoming
-            .iter()
-            .map(|(source, _)| *source)
-            .collect::<BTreeSet<_>>();
-        let mut sources = sources.into_iter();
-        let source = sources.next()?;
-        if sources.next().is_some() {
+        let &(source, _) = incoming.first()?;
+        if incoming.iter().any(|&(other, _)| other != source) {
             return None;
         }
-        if cfg.normal_successors(source).collect::<BTreeSet<_>>().len() <= 1
+        if !cfg
+            .normal_successors(source)
+            .any(|target| target != adapter)
             || cfg.incoming_edges(destination).len() <= 1
         {
             return None;
         }
-        Some(Self { source, adapter })
+        Some(Self {
+            source,
+            adapter,
+            destination,
+        })
     }
 }
 

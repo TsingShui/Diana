@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-branch-shared-predicate-lifetimes",
+  "input": "classes.dex",
+  "input_sha256": "62c361dd6c6a65f14317b26da047807f686764ea100939e67448307f9d092aac",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "SharedPredicateLifetimes.java",
+    "SharedPredicateLifetimes.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LSharedPredicateLifetimes;->route(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

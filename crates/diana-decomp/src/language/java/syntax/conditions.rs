@@ -1020,7 +1020,18 @@ impl CompletionDomain for PathConditionDomain {
         has_default: bool,
         cases: impl IntoIterator<Item = Self::State>,
     ) -> Result<Self::State, Self::Error> {
-        let mut result = PathCompletion::alternatives(self, cases)?;
+        let mut result = PathCompletion {
+            normal: self.bdd.falsity(),
+            abrupt: BTreeMap::new(),
+        };
+        for case in cases {
+            result.normal = if region.is_some() {
+                case.normal
+            } else {
+                self.bdd.or(result.normal, case.normal)?
+            };
+            PathCompletion::merge_abrupt(self, &mut result.abrupt, case.abrupt)?;
+        }
         let break_path = region
             .and_then(|region| result.abrupt.remove(&SemanticTransfer::Break(region)))
             .unwrap_or_else(|| self.bdd.falsity());
@@ -1691,6 +1702,25 @@ mod tests {
 
         assert_eq!(greater.atom, less_or_equal.atom);
         assert_ne!(greater.polarity, less_or_equal.polarity);
+    }
+
+    #[test]
+    fn earlier_case_normal_completion_exits_only_independent_dispatch() {
+        let types = SourceTypeEnvironment::default();
+        let domain =
+            PathConditionDomain::new(PredicateCatalog::collect(&SemanticNode::Empty), &types);
+        let cases = || {
+            [
+                PathCompletion::normal(&domain),
+                PathCompletion::abrupt(&domain, SemanticTransfer::Return),
+            ]
+        };
+        let owned = domain
+            .switch_node(Some(crate::ir::RegionId::new(1)), true, cases())
+            .unwrap();
+        assert!(owned.normal.is_false());
+        let independent = domain.switch_node(None, true, cases()).unwrap();
+        assert!(independent.normal.is_true());
     }
 }
 

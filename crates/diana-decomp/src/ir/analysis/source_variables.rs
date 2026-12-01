@@ -25,6 +25,8 @@ mod interference;
 mod lexical_exits;
 mod loop_exit_copies;
 mod phi;
+mod predicate_snapshots;
+mod switch_entry_copies;
 
 use interference::{ClassInterference, InterferenceGraph, SsaLiveness};
 use lexical_exits::LexicalExitLowering;
@@ -265,11 +267,21 @@ impl SourceVariableAllocation {
             hierarchy,
             method.state().regions(),
         )?;
-        let next_variable = phi_lowering.next_variable();
+        let mut next_variable = phi_lowering.next_variable();
         phi_lowering.apply(method.body_mut(), needs_control_rewrite)?;
-        LexicalExitLowering::apply(method.body_mut(), next_variable, &mut source_types)?;
-        ExceptionTypeBinding::apply(method.body(), &mut source_types, hierarchy)?;
-        let (body, state) = method.into_parts();
+        let (mut body, state) = method.into_parts();
+        predicate_snapshots::preserve(
+            cfg,
+            state.values(),
+            &mut body,
+            &mut next_variable,
+            &mut source_types,
+        )?;
+        if !self.required_phis.is_empty() {
+            switch_entry_copies::SwitchEntryCopies::apply(cfg, state.regions(), &mut body)?;
+        }
+        LexicalExitLowering::apply(&mut body, next_variable, &mut source_types)?;
+        ExceptionTypeBinding::apply(&body, &mut source_types, hierarchy)?;
         Ok(SemanticMethod::from_source(
             body,
             source_types,

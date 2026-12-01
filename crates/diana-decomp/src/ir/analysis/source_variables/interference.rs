@@ -372,6 +372,29 @@ impl InterferenceGraph {
         }
         let semantic_liveness = SemanticLiveness::analyze(semantic, retained, &mut graph, flow)?;
         semantic_liveness.add_recovered_phi_interference(cfg, required_phis, &mut graph);
+        if needs_interference && !required_phis.is_empty() {
+            let phi_results = cfg
+                .blocks
+                .values()
+                .flat_map(|block| &block.insns)
+                .filter(|instruction| instruction.insn_type == InsnType::Phi)
+                .filter_map(|instruction| instruction.result.as_ref().and_then(SsaVar::from_reg))
+                .filter(|value| required_phis.contains(value))
+                .collect::<BTreeSet<_>>();
+            let materialized = semantic_liveness
+                .sites
+                .values()
+                .flat_map(|site| site.definitions.iter().copied())
+                .chain(phi_results)
+                .collect();
+            // A copied return can expose two original versions of a
+            // register in one evaluation after value recovery.
+            JointReturnReads {
+                graph: &mut graph,
+                materialized,
+            }
+            .visit_node(semantic);
+        }
         Ok(graph)
     }
 
@@ -472,6 +495,61 @@ impl InterferenceGraph {
                     }
                 }
             }
+        }
+    }
+}
+
+struct JointReturnReads<'a> {
+    graph: &'a mut InterferenceGraph,
+    materialized: BTreeSet<SsaVar>,
+}
+
+impl SemanticVisitor for JointReturnReads<'_> {
+    fn visits_values(&self) -> bool {
+        false
+    }
+
+    fn enter_node(&mut self, node: &SemanticNode) {
+        let SemanticNode::Leave(leave) = node else {
+            return;
+        };
+        let crate::ir::SemanticLeaveKind::Return(Some(expression)) = &leave.kind else {
+            return;
+        };
+        if leave.condition.is_some() {
+            return;
+        }
+        let mut reads = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut operands = smallvec::SmallVec::<[&SemanticExpression; 4]>::new();
+        operands.push(expression);
+        while let Some(value) = operands.pop() {
+            match value {
+                SemanticExpression::Register(register) => {
+                    if let Some(value) = SsaVar::from_reg(register) {
+                        if self.materialized.contains(&value) {
+                            reads.entry(value.reg_num).or_default().insert(value);
+                        }
+                    }
+                }
+                SemanticExpression::Literal(_) => {}
+                SemanticExpression::Operation(operation)
+                    if matches!(
+                        operation.insn_type,
+                        InsnType::Arith | InsnType::Const | InsnType::Move
+                    ) && operation.compound_target().is_none()
+                        && operation.direct_effects().is_pure() =>
+                {
+                    operands.extend(operation.operands().iter());
+                }
+                _ => return,
+            }
+        }
+        for versions in reads.values() {
+            InterferenceGraph::add_clique(
+                self.graph.groups.as_ref(),
+                &mut self.graph.hard_edges,
+                versions.iter().copied(),
+            );
         }
     }
 }

@@ -1644,16 +1644,38 @@ impl SemanticFlowBuilder {
             abrupt: selector.abrupt,
             throwing: selector.throwing,
         };
-        for mut case in cases {
-            if let Some(region) = region {
-                let breaks = case.take_abrupt(&Completion::Break(region));
-                if !breaks.is_empty() {
-                    case.normal = true;
-                    case.exits.extend(breaks);
-                }
+        let Some(region) = region else {
+            for case in cases {
+                self.add_alternative(&selector.exits, case, &mut result);
             }
-            self.add_alternative(&selector.exits, case, &mut result);
+            return result;
+        };
+        let mut fallthrough = FlowPoints::Empty;
+        let mut can_fall_through = false;
+        for mut case in cases {
+            // A lexical case can be entered directly or through the prior
+            // case's normal completion. A break exits the switch instead.
+            let mut sources = std::mem::take(&mut fallthrough);
+            sources.extend(selector.exits.clone());
+            self.connect_to_fragment(&sources, &case, SemanticFlowEdgeKind::Normal);
+            can_fall_through = case.normal;
+            if can_fall_through {
+                fallthrough = if case.entry.is_some() {
+                    std::mem::take(&mut case.exits)
+                } else {
+                    sources
+                };
+            }
+            let breaks = case.take_abrupt(&Completion::Break(region));
+            if !breaks.is_empty() {
+                result.normal = true;
+                result.exits.extend(breaks);
+            }
+            result.merge_abrupt(case.abrupt);
+            result.throwing.extend(case.throwing);
         }
+        result.normal |= can_fall_through;
+        result.exits.extend(fallthrough);
         result
     }
 

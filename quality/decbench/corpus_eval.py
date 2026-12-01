@@ -203,7 +203,7 @@ def evaluator_fingerprint(backend, inspect_structure, *, export=False):
     if backend == "jadx":
         import jadx
 
-        files.extend((Path(jadx.__file__), jadx.HELPER))
+        files.extend((Path(jadx.__file__), jadx.HELPER, here / "local_types.py"))
     else:
         files.append(Path(legacy_diana.__file__))
         if export:

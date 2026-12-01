@@ -1363,6 +1363,10 @@ pub(super) fn statements_can_complete_normally(statements: &[JavaStmt]) -> bool 
     TerminalBranchLinearizer::sequence_can_complete_normally(statements)
 }
 
+pub(super) fn can_break_to_label(statement: &JavaStmt, label: &JavaIdentifier) -> bool {
+    TerminalBranchLinearizer::contains_exiting_break(statement, Some(label), false)
+}
+
 impl TerminalBranchLinearizer {
     const NESTING_PENALTY: usize = 12;
 

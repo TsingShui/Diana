@@ -55,7 +55,7 @@ def index_checks(method):
 def index_methods(report):
     require_report(report, RUN_KIND)
     indexed = {}
-    inputs = set()
+    inputs = {}
     for artifact in rows(report, "inputs"):
         scope = (
             string(artifact, "suite"), string(artifact, "sha256", optional=True),
@@ -63,7 +63,12 @@ def index_methods(report):
         )
         if scope in inputs:
             raise ValueError(f"duplicate input and oracle for suite {scope[0]}")
-        inputs.add(scope)
+        inventory = artifact.get("inventory")
+        if inventory is not None and not isinstance(inventory, dict):
+            raise ValueError("report field inventory must be an object")
+        inputs[scope] = None if inventory is None else {
+            key: inventory[key] for key in ("complete", "error", "exit_code") if key in inventory
+        }
         for method in rows(artifact, "methods"):
             key = (*scope, string(method, "at"), string(method, "member"))
             if key in indexed:
@@ -153,8 +158,10 @@ def compare_reports(baseline: dict, candidate: dict) -> dict:
                 "suite": suite, "input_sha256": artifact or None, "oracle_sha256": oracle or None,
                 "baseline": (suite, artifact, oracle) in old_inputs,
                 "candidate": (suite, artifact, oracle) in new_inputs,
+                "baseline_inventory": old_inputs.get((suite, artifact, oracle)),
+                "candidate_inventory": new_inputs.get((suite, artifact, oracle)),
             }
-            for suite, artifact, oracle in sorted(old_inputs | new_inputs)
+            for suite, artifact, oracle in sorted(old_inputs.keys() | new_inputs.keys())
         ],
         "methods": methods,
     }
@@ -234,9 +241,15 @@ def render_check_rows(checks, comparison):
             detail = label(side.get("detail", ""))
             original_dex = side.get("original_dex")
             raw = ""
-            if original_dex:
-                raw = ("<details><summary>Original DEX model · " + label(original_dex["status"])
-                       + "</summary><pre>" + format_data(original_dex) + "</pre></details>")
+            if original_dex is not None:
+                heading = "Original DEX evidence"
+                model_status = original_dex.get("status") if isinstance(original_dex, dict) else None
+                if isinstance(model_status, str) and model_status:
+                    heading += " · " + label(model_status)
+                raw = (
+                    f"<details><summary>{heading}</summary>"
+                    f"<pre>{format_data(original_dex)}</pre></details>"
+                )
             cells.append(
                 f"<td><strong>{status}</strong><dl><dt>Expected</dt><dd><pre>{expected}</pre></dd>"
                 f"<dt>Observed</dt><dd><pre>{observed}</pre></dd></dl><p>{detail}</p>{raw}</td>"

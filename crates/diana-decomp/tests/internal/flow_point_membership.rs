@@ -58,3 +58,93 @@ fn dense_prefix_cannot_hide_a_missing_source_target_or_entry() {
         assert!(graph.before_sites_known(&[id(0), id(1), id(2)]));
     }
 }
+
+#[test]
+fn switch_reaching_values_distinguish_owned_fallthrough_and_independent_actions() {
+    use crate::ir::{
+        ArgType, BlockId, InsnNode, InsnType, LiteralArg, SemanticBlock, SemanticLeave,
+        SemanticOperand, SemanticStatement, SemanticSwitchCase,
+    };
+
+    let before = |site| SemanticFlowPoint::before(SemanticSiteId(site));
+    let after = |site| SemanticFlowPoint::after(SemanticSiteId(site));
+    let block = |site| {
+        let mut statement =
+            SemanticStatement::instruction(InsnNode::new(InsnType::Nop, 0)).unwrap();
+        statement.site = Some(SemanticSiteId(u64::from(site)));
+        SemanticNode::BasicBlock(SemanticBlock {
+            id: BlockId::new(site),
+            statements: vec![statement],
+        })
+    };
+    let region = RegionId::new(1);
+    let end_case = |kind| {
+        SemanticNode::Leave(SemanticLeave {
+            site: Some(SemanticSiteId(4)),
+            condition: None,
+            kind,
+            edge: None,
+            origin: None,
+            source: region,
+            destination: RegionId::new(0),
+            target: region,
+            cleanup: Vec::new(),
+        })
+    };
+    let root = |region| {
+        SemanticNode::sequence([
+            block(0),
+            SemanticNode::Switch {
+                region,
+                selector: SemanticOperand {
+                    site: Some(SemanticSiteId(1)),
+                    value: SemanticExpression::Literal(LiteralArg::new(0, ArgType::INT)),
+                },
+                cases: vec![
+                    SemanticSwitchCase {
+                        values: vec![10],
+                        is_default: false,
+                        body: block(2),
+                    },
+                    SemanticSwitchCase {
+                        values: vec![11],
+                        is_default: false,
+                        body: SemanticNode::Empty,
+                    },
+                    SemanticSwitchCase {
+                        values: vec![12],
+                        is_default: false,
+                        body: SemanticNode::sequence([
+                            block(3),
+                            end_case(if region.is_some() {
+                                SemanticLeaveKind::Break
+                            } else {
+                                SemanticLeaveKind::Return(None)
+                            }),
+                        ]),
+                    },
+                    SemanticSwitchCase {
+                        values: Vec::new(),
+                        is_default: true,
+                        body: block(5),
+                    },
+                ],
+            },
+            block(6),
+        ])
+    };
+    for (owner, reaches_third) in [(Some(region), vec![0, 1]), (None, vec![0])] {
+        let graph = SemanticFlowGraph::analyze(&root(owner));
+        let values = graph.reaching_values(
+            &[
+                SemanticValueDefinition::new(after(0), 0, 0),
+                SemanticValueDefinition::new(after(2), 0, 1),
+            ],
+            1,
+            &BTreeSet::from([before(3), before(5), before(6)]),
+        );
+        assert_eq!(values.at(0, before(3)), Some(reaches_third));
+        assert_eq!(values.at(0, before(5)), Some(vec![0]));
+        assert_eq!(values.at(0, before(6)), Some(vec![0, 1]));
+    }
+}

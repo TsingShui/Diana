@@ -39,9 +39,10 @@ def run(argv, *, timeout, output_limit, diagnostic_limit, cwd=None, env=None):
             output = readers.submit(read, child.stdout, output_limit)
             diagnostics = readers.submit(read, child.stderr, diagnostic_limit)
             try:
-                code = child.wait(timeout=max(0, end - time.monotonic()))
+                # Drain both streams before the timed process wait, which polls.
                 stdout = output.result(timeout=max(0, end - time.monotonic()))
                 stderr = diagnostics.result(timeout=max(0, end - time.monotonic()))
+                code = child.wait(timeout=max(0, end - time.monotonic()))
             except (subprocess.TimeoutExpired, TimeoutError):
                 stop()
                 raise subprocess.TimeoutExpired(argv, timeout) from None
