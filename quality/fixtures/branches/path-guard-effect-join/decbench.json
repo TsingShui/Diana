@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-path-guard-effect-join",
+  "input": "classes.dex",
+  "input_sha256": "d453cf6a7ee56d703e455c179fd32a05e771e13f692d8fd2257bb46ae29809fd",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "PathGuardEffectJoin.java",
+    "PathGuardEffectJoin.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LPathGuardEffectJoin;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

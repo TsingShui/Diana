@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-effectful-compound-guard-fallback",
+  "input": "classes.dex",
+  "input_sha256": "1956e7ae57657e4bfce91276b611217cef8aab3d3fd82c61e89f206072e69470",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "EffectfulCompoundGuardFallback.java",
+    "EffectfulCompoundGuardFallback.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LEffectfulCompoundGuardFallback;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

@@ -906,6 +906,17 @@ impl DexJavaDialect {
         when_false: &SemanticExpression,
         expected: Option<&ArgType>,
     ) -> Result<JavaExpr, JavaLoweringError> {
+        if self.expression_type(when_true).ok() == Some(&ArgType::INT)
+            && self.expression_type(when_false).ok() == Some(&ArgType::INT)
+        {
+            if let Some(select_true) = condition.discardable_constant() {
+                let branch = if select_true { when_true } else { when_false };
+                return match expected {
+                    Some(expected) => self.arg_as(branch, expected),
+                    None => self.arg(branch),
+                };
+            }
+        }
         let when_true = match expected {
             Some(expected) => self.arg_as(when_true, expected)?,
             None => self.arg(when_true)?,
@@ -4779,18 +4790,20 @@ impl DexJavaDialect {
 
     fn predicate(&mut self, condition: &SemanticPredicate) -> Result<JavaExpr, JavaLoweringError> {
         let mut pending = Vec::new();
-        let mut results = Vec::new();
+        let mut results = Vec::<LoweredPredicate>::new();
         let mut task = JavaPredicateTask::Visit(condition);
         loop {
             let result = match task {
                 JavaPredicateTask::Visit(condition) => match condition {
-                    SemanticPredicate::True => Some(JavaExpr::Literal(JavaLiteral::Boolean(true))),
-                    SemanticPredicate::False => {
-                        Some(JavaExpr::Literal(JavaLiteral::Boolean(false)))
+                    SemanticPredicate::True => LoweredPredicate::literal(true),
+                    SemanticPredicate::False => LoweredPredicate::literal(false),
+                    SemanticPredicate::Test(test) => {
+                        LoweredPredicate::new(self.test_condition(test, false)?)
                     }
-                    SemanticPredicate::Test(test) => Some(self.test_condition(test, false)?),
                     SemanticPredicate::Not(inner) => match inner.as_ref() {
-                        SemanticPredicate::Test(test) => Some(self.test_condition(test, true)?),
+                        SemanticPredicate::Test(test) => {
+                            LoweredPredicate::new(self.test_condition(test, true)?)
+                        }
                         inner => {
                             pending.push(JavaPredicateTask::Not);
                             task = JavaPredicateTask::Visit(inner);
@@ -4799,44 +4812,84 @@ impl DexJavaDialect {
                     },
                     SemanticPredicate::And(terms) | SemanticPredicate::Or(terms) => {
                         let conjunction = matches!(condition, SemanticPredicate::And(_));
-                        pending.push(JavaPredicateTask::Junction {
-                            count: terms.len(),
-                            conjunction,
-                        });
-                        pending.extend(terms.iter().rev().map(JavaPredicateTask::Visit));
-                        None
+                        let mut remaining = terms.iter();
+                        if let Some(first) = remaining.next() {
+                            pending.push(JavaPredicateTask::Junction {
+                                remaining,
+                                start: results.len(),
+                                conjunction,
+                                unknown: false,
+                            });
+                            task = JavaPredicateTask::Visit(first);
+                            continue;
+                        }
+                        LoweredPredicate::literal(conjunction)
                     }
                 },
                 JavaPredicateTask::Not => {
                     let operand = results.pop().ok_or(JavaLoweringError::MalformedPredicate)?;
-                    Some(Self::negate_boolean(operand))
+                    LoweredPredicate {
+                        expression: Self::negate_boolean(operand.expression),
+                        outcome: operand.outcome.map(|outcome| !outcome),
+                    }
                 }
                 JavaPredicateTask::Junction {
-                    count: 0,
+                    mut remaining,
+                    start,
                     conjunction,
-                } => Some(JavaExpr::Literal(JavaLiteral::Boolean(conjunction))),
-                JavaPredicateTask::Junction { count, conjunction } => {
-                    let start = results
-                        .len()
-                        .checked_sub(count)
+                    unknown,
+                } => {
+                    let last = results
+                        .last()
                         .ok_or(JavaLoweringError::MalformedPredicate)?;
-                    let operator = if conjunction {
-                        JavaBinaryOp::LogicalAnd
+                    let stops = last.outcome == Some(!conjunction);
+                    let unknown = unknown || last.outcome.is_none();
+                    if last.expression == JavaExpr::Literal(JavaLiteral::Boolean(conjunction)) {
+                        results.pop();
+                    }
+                    // A decisive term makes the remaining tests unreachable.
+                    // Keep the evaluated prefix, including effectful tests.
+                    if !stops {
+                        if let Some(next) = remaining.next() {
+                            pending.push(JavaPredicateTask::Junction {
+                                remaining,
+                                start,
+                                conjunction,
+                                unknown,
+                            });
+                            task = JavaPredicateTask::Visit(next);
+                            continue;
+                        }
+                    }
+                    let count = results
+                        .len()
+                        .checked_sub(start)
+                        .ok_or(JavaLoweringError::MalformedPredicate)?;
+                    if count == 0 {
+                        LoweredPredicate::literal(conjunction)
                     } else {
-                        JavaBinaryOp::LogicalOr
-                    };
-                    Some(
-                        Self::balanced_predicate(count, &mut results.drain(start..), operator)
-                            .ok_or(JavaLoweringError::MalformedPredicate)?,
-                    )
+                        let operator = if conjunction {
+                            JavaBinaryOp::LogicalAnd
+                        } else {
+                            JavaBinaryOp::LogicalOr
+                        };
+                        let expression = Self::balanced_predicate(
+                            count,
+                            &mut results.drain(start..).map(|value| value.expression),
+                            operator,
+                        )
+                        .ok_or(JavaLoweringError::MalformedPredicate)?;
+                        LoweredPredicate {
+                            expression,
+                            outcome: (stops || !unknown).then_some(conjunction ^ stops),
+                        }
+                    }
                 }
             };
-            if let Some(value) = result {
-                if pending.is_empty() && results.is_empty() {
-                    return Ok(value);
-                }
-                results.push(value);
+            if pending.is_empty() && results.is_empty() {
+                return Ok(result.expression);
             }
+            results.push(result);
             task = pending.pop().ok_or(JavaLoweringError::MalformedPredicate)?;
         }
     }
@@ -4965,6 +5018,17 @@ impl DexJavaDialect {
         condition: &SemanticOperation,
         inverted: bool,
     ) -> Result<JavaExpr, JavaLoweringError> {
+        if condition
+            .operands()
+            .iter()
+            .all(|operand| operand.literal_value().is_some())
+        {
+            if let Some(value) = SemanticPredicate::constant_test(condition) {
+                if condition.effects().without_control().is_pure() {
+                    return Ok(JavaExpr::Literal(JavaLiteral::Boolean(value ^ inverted)));
+                }
+            }
+        }
         let expression = self.lower_test(condition)?;
         Ok(if inverted {
             expression.negated()
@@ -5272,7 +5336,34 @@ impl DexJavaDialect {
 enum JavaPredicateTask<'a> {
     Visit(&'a SemanticPredicate),
     Not,
-    Junction { count: usize, conjunction: bool },
+    Junction {
+        remaining: std::slice::Iter<'a, SemanticPredicate>,
+        start: usize,
+        conjunction: bool,
+        unknown: bool,
+    },
+}
+
+struct LoweredPredicate {
+    expression: JavaExpr,
+    outcome: Option<bool>,
+}
+
+impl LoweredPredicate {
+    fn literal(value: bool) -> Self {
+        Self::new(JavaExpr::Literal(JavaLiteral::Boolean(value)))
+    }
+
+    fn new(expression: JavaExpr) -> Self {
+        let outcome = match expression {
+            JavaExpr::Literal(JavaLiteral::Boolean(value)) => Some(value),
+            _ => None,
+        };
+        Self {
+            expression,
+            outcome,
+        }
+    }
 }
 
 impl JavaDialect for DexJavaDialect {

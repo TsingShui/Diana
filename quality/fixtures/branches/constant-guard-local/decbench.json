@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-constant-guard-local",
+  "input": "classes.dex",
+  "input_sha256": "d90f2984d08c766e0d99c501f307e32a5a642daed011ce9c74409e74475838ed",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "ConstantGuardLocal.java",
+    "ConstantGuardLocal.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LConstantGuardLocal;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

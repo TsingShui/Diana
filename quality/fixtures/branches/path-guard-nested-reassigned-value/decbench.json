@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-path-guard-nested-reassigned-value",
+  "input": "classes.dex",
+  "input_sha256": "2bd825a344cd66d45c06ecf48e869d4e7cb864ac5b7ee02fbeef103944d9ca27",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "PathGuardNestedReassignedValue.java",
+    "PathGuardNestedReassignedValue.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LPathGuardNestedReassignedValue;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

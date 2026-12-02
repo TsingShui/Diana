@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-path-guard-fallback",
+  "input": "classes.dex",
+  "input_sha256": "81c0a5a7edd8a9f858ed8168445485697d6078da0cc0d7f22a8273da97101c25",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "PathGuardFallback.java",
+    "PathGuardFallback.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LPathGuardFallback;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

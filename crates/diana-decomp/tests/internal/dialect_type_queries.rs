@@ -1,4 +1,58 @@
 use super::*;
+use crate::ir::{InsnArg, InsnNode, LiteralArg};
+
+fn control_comparison(left: InsnArg, right: i32) -> SemanticPredicate {
+    SemanticPredicate::Test(
+        SemanticOperation::from_instruction(InsnNode::if_cmp(
+            IfOp::Ne,
+            left,
+            InsnArg::Lit(LiteralArg::int(right)),
+            0,
+        ))
+        .unwrap(),
+    )
+}
+
+fn missing_comparison() -> SemanticPredicate {
+    SemanticPredicate::Test(
+        SemanticOperation::from_instruction(InsnNode::new(InsnType::If, 0)).unwrap(),
+    )
+}
+
+#[test]
+fn control_predicate_keeps_an_effectful_prefix_with_a_decisive_outcome() {
+    let owner = ArgType::object("fixture/Effects");
+    let mut dialect = DexJavaDialect::new(
+        true,
+        None,
+        &[],
+        &[],
+        &SourceTypeEnvironment::default(),
+        BTreeMap::from([(owner.clone(), JavaType::source_class("Effects"))]),
+        Arc::new(JavaMemberNames::default()),
+    )
+    .unwrap();
+    let mut gate = InsnNode::invoke(InvokeType::Static, 0, vec![]);
+    gate.payload.reference = Some(Arc::new(MemberReference::Method(MethodReference {
+        owner,
+        name: "gate".to_owned(),
+        descriptor: "()Z".parse().unwrap(),
+    })));
+    gate.result = Some(RegisterArg::new_ssa(0, 1, ArgType::BOOLEAN));
+    let guard = SemanticPredicate::Or(vec![
+        SemanticPredicate::Or(vec![
+            control_comparison(InsnArg::Wrapped(Arc::new(gate)), 0),
+            control_comparison(InsnArg::Lit(LiteralArg::int(-3)), -1),
+        ]),
+        missing_comparison(),
+    ]);
+    assert!(matches!(
+        dialect.condition(&guard).unwrap(),
+        JavaExpr::Binary { op: JavaBinaryOp::LogicalOr, left, right }
+            if matches!(left.as_ref(), JavaExpr::Call { method, .. } if method.as_str() == "gate")
+                && *right == JavaExpr::Literal(JavaLiteral::Boolean(true))
+    ));
+}
 
 #[test]
 fn changing_visible_supertypes_invalidates_previous_cast_evidence() {

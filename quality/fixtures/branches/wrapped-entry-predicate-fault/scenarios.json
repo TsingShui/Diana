@@ -1,0 +1,172 @@
+{
+  "evaluate": [
+    {
+      "id": "marked-decrement-precedes-join",
+      "arguments": [
+        "-8",
+        "-8",
+        "-1"
+      ],
+      "expected": [
+        "72",
+        "0/1/8/9/12/10/11"
+      ]
+    },
+    {
+      "id": "marked-decrement-wraps-from-minimum",
+      "arguments": [
+        "-2147483648",
+        "-2147483648",
+        "-1"
+      ],
+      "expected": [
+        "-24",
+        "0/1/8/9/12/10/11"
+      ]
+    },
+    {
+      "id": "fault-after-the-branch-reassignment",
+      "arguments": [
+        "-8",
+        "-8",
+        "12"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9/12"
+      ]
+    },
+    {
+      "id": "fault-after-the-wrapping-reassignment",
+      "arguments": [
+        "-2147483648",
+        "-2147483648",
+        "12"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9/12"
+      ]
+    },
+    {
+      "id": "strict-minus-one-multiply-bypasses-new-fault",
+      "arguments": [
+        "1431655765",
+        "0",
+        "12"
+      ],
+      "expected": [
+        "-33",
+        "0/1/2/3/4"
+      ]
+    },
+    {
+      "id": "signed-xor-bypasses-new-fault",
+      "arguments": [
+        "-2147483648",
+        "0",
+        "12"
+      ],
+      "expected": [
+        "-2147483648",
+        "0/4"
+      ]
+    },
+    {
+      "id": "positive-product-wrap-still-reaches-new-fault",
+      "arguments": [
+        "-1431655762",
+        "-8",
+        "12"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9/12"
+      ]
+    },
+    {
+      "id": "overflow-else-reaches-join-without-new-fault",
+      "arguments": [
+        "-1000000008",
+        "-8",
+        "12"
+      ],
+      "expected": [
+        "60",
+        "0/1/2/3/10/11"
+      ]
+    },
+    {
+      "id": "first-branch-mark-precedes-new-fault",
+      "arguments": [
+        "-8",
+        "-8",
+        "9"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9"
+      ]
+    },
+    {
+      "id": "new-fault-is-before-join-mark",
+      "arguments": [
+        "-8",
+        "-8",
+        "10"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9/12/10"
+      ]
+    },
+    {
+      "id": "new-fault-is-before-last-optional-mark",
+      "arguments": [
+        "-8",
+        "-8",
+        "11"
+      ],
+      "expected": [
+        "same-fault",
+        "0/1/8/9/12/10/11"
+      ]
+    },
+    {
+      "id": "no-extra-fault-on-positive-carry-return",
+      "arguments": [
+        "1",
+        "3",
+        "11"
+      ],
+      "expected": [
+        "28",
+        "0/1/8/9/12/10"
+      ]
+    },
+    {
+      "id": "minus-one-carry-and-multiply-zero",
+      "arguments": [
+        "-1",
+        "-1",
+        "-1"
+      ],
+      "expected": [
+        "-12",
+        "0/1/8/9/12/10"
+      ]
+    },
+    {
+      "id": "initial-fault",
+      "arguments": [
+        "2147483647",
+        "-2147483648",
+        "0"
+      ],
+      "expected": [
+        "same-fault",
+        "0"
+      ]
+    }
+  ]
+}

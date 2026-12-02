@@ -942,10 +942,21 @@ impl SemanticCloneFrame {
 
 impl SemanticPredicate {
     pub fn constant_value(&self) -> Option<bool> {
+        self.evaluate_constant(false)
+    }
+
+    /// The predicate can be discarded when its outcome is fixed and evaluating
+    /// the unknown tests has no effects.
+    pub(crate) fn discardable_constant(&self) -> Option<bool> {
+        let value = self.evaluate_constant(true)?;
+        self.effects().is_pure().then_some(value)
+    }
+
+    fn evaluate_constant(&self, allow_unknown: bool) -> Option<bool> {
         struct Junction<'a> {
             remaining: std::slice::Iter<'a, SemanticPredicate>,
             conjunction: bool,
-            value: bool,
+            value: Option<bool>,
             negated: bool,
         }
 
@@ -958,9 +969,15 @@ impl SemanticPredicate {
                 current = inner;
             }
             let mut value = match current {
-                Self::True => true,
-                Self::False => false,
-                Self::Test(test) => Self::constant_test(test)?,
+                Self::True => Some(true),
+                Self::False => Some(false),
+                Self::Test(test) => {
+                    let value = Self::constant_test(test);
+                    if value.is_none() && !allow_unknown {
+                        return None;
+                    }
+                    value
+                }
                 Self::And(terms) | Self::Or(terms) => {
                     let conjunction = matches!(current, Self::And(_));
                     let mut remaining = terms.iter();
@@ -968,36 +985,36 @@ impl SemanticPredicate {
                         parents.push(Junction {
                             remaining,
                             conjunction,
-                            value: conjunction,
+                            value: Some(conjunction),
                             negated,
                         });
                         current = first;
                         continue;
                     }
-                    conjunction
+                    Some(conjunction)
                 }
                 Self::Not(_) => unreachable!("negations were consumed"),
-            } ^ negated;
+            }
+            .map(|value| value ^ negated);
             while let Some(parent) = parents.last_mut() {
-                if parent.conjunction {
-                    parent.value &= value;
+                let decisive = Some(!parent.conjunction);
+                parent.value = if parent.value == decisive || value == decisive {
+                    decisive
                 } else {
-                    parent.value |= value;
-                }
-                // A known result requires a constant for every operand,
-                // including operands following a decisive true or false.
+                    parent.value.and(value)
+                };
                 if let Some(next) = parent.remaining.next() {
                     current = next;
                     continue 'visit;
                 }
-                value = parent.value ^ parent.negated;
+                value = parent.value.map(|value| value ^ parent.negated);
                 parents.pop();
             }
-            return Some(value);
+            return value;
         }
     }
 
-    fn constant_test(test: &SemanticOperation) -> Option<bool> {
+    pub(crate) fn constant_test(test: &SemanticOperation) -> Option<bool> {
         if test.insn_type != InsnType::If {
             return None;
         }
@@ -1151,6 +1168,34 @@ mod branch_effect_tests {
         instruction.result = Some(RegisterArg::new_ssa(0, 0, ArgType::BOOLEAN));
         let operation = SemanticOperation::from_instruction(instruction).expect("invoke");
         SemanticPredicate::Test(operation)
+    }
+
+    fn comparison(left: InsnArg, right: InsnArg) -> SemanticPredicate {
+        let instruction = InsnNode::if_cmp(IfOp::Ne, left, right, 0);
+        let operation = SemanticOperation::from_instruction(instruction).expect("comparison");
+        SemanticPredicate::Test(operation)
+    }
+
+    #[test]
+    fn discardable_constant_keeps_the_strict_control_flow_result() {
+        let unknown = comparison(
+            InsnArg::Reg(RegisterArg::new_ssa(1, 0, ArgType::INT)),
+            InsnArg::Lit(LiteralArg::int(0)),
+        );
+        let known = comparison(
+            InsnArg::Lit(LiteralArg::int(0)),
+            InsnArg::Lit(LiteralArg::int(-1)),
+        );
+        let guard = SemanticPredicate::Or(vec![unknown, known]);
+        assert_eq!(guard.constant_value(), None);
+        assert_eq!(guard.discardable_constant(), Some(true));
+        assert_eq!(guard.negate().discardable_constant(), Some(false));
+    }
+
+    #[test]
+    fn discardable_constant_preserves_effects_before_a_decisive_test() {
+        let guard = SemanticPredicate::And(vec![invoke_predicate(), SemanticPredicate::False]);
+        assert_eq!(guard.discardable_constant(), None);
     }
 
     #[test]

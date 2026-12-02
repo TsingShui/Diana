@@ -1,0 +1,17 @@
+{
+  "evaluate": [
+    {"id": "equal-selector-takes-fixed-arm", "arguments": ["9", "4", "-1"], "expected": ["26", "0/1/2/3"]},
+    {"id": "equal-selector-discards-prefix-arithmetic", "arguments": ["2147483647", "4", "-1"], "expected": ["26", "0/1/2/3"]},
+    {"id": "selector-below-four-uses-input", "arguments": ["9", "3", "-1"], "expected": ["104", "0/5"]},
+    {"id": "selector-above-four-uses-input", "arguments": ["-5", "5", "-1"], "expected": ["-32", "0/5"]},
+    {"id": "max-selector-multiplication-wraps", "arguments": ["-2147483648", "2147483647", "-1"], "expected": ["-9", "0/5"]},
+    {"id": "min-selector-multiplication-wraps", "arguments": ["2147483647", "-2147483648", "-1"], "expected": ["-11", "0/5"]},
+    {"id": "dead-fallback-skips-fault", "arguments": ["9", "4", "4"], "expected": ["26", "0/1/2/3"]},
+    {"id": "equal-selector-skips-shared-fault", "arguments": ["9", "4", "5"], "expected": ["26", "0/1/2/3"]},
+    {"id": "unequal-selector-skips-fixed-arm-fault", "arguments": ["9", "3", "2"], "expected": ["104", "0/5"]},
+    {"id": "first-fixed-arm-mark-throws", "arguments": ["9", "4", "1"], "expected": ["same-fault", "0/1"]},
+    {"id": "second-fixed-arm-mark-throws", "arguments": ["9", "4", "2"], "expected": ["same-fault", "0/1/2"]},
+    {"id": "third-fixed-arm-mark-throws", "arguments": ["9", "4", "3"], "expected": ["same-fault", "0/1/2/3"]},
+    {"id": "unequal-selector-mark-throws", "arguments": ["-5", "5", "5"], "expected": ["same-fault", "0/5"]}
+  ]
+}

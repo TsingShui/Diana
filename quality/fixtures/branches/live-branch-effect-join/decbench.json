@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-live-branch-effect-join",
+  "input": "classes.dex",
+  "input_sha256": "49cd6ee079b3bd6fc12493ebf895419036372c28cf84dcdf437b23403f9c4479",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "LiveBranchEffectJoin.java",
+    "LiveBranchEffectJoin.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LLiveBranchEffectJoin;->route(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

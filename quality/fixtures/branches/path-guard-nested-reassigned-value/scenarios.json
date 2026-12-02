@@ -1,0 +1,19 @@
+{
+  "evaluate": [
+    {"id": "negative-reassigned-input", "arguments": ["-5", "0", "-1"], "expected": ["-18", "0/1/3/4/5"]},
+    {"id": "reassigned-input-becomes-zero", "arguments": ["-3", "2", "-1"], "expected": ["2", "0/1/3/4"]},
+    {"id": "reassigned-minus-one-reaches-mark-five", "arguments": ["-4", "0", "-1"], "expected": ["-7", "0/1/3/4/5"]},
+    {"id": "zero-carry-bypasses-update", "arguments": ["-5", "3", "1"], "expected": ["-54", "0/3/4/5"]},
+    {"id": "below-inner-threshold-skips-mark-two", "arguments": ["0", "0", "2"], "expected": ["37", "0/1/3/4"]},
+    {"id": "inner-threshold-subtracts-adjusted-input", "arguments": ["1", "0", "-1"], "expected": ["52", "0/1/2/3/4"]},
+    {"id": "inner-threshold-fault", "arguments": ["1", "0", "2"], "expected": ["same-fault", "0/1/2"]},
+    {"id": "negative-reassigned-input-fault", "arguments": ["-5", "0", "5"], "expected": ["same-fault", "0/1/3/4/5"]},
+    {"id": "zero-reassigned-input-bypasses-fault", "arguments": ["-3", "2", "5"], "expected": ["2", "0/1/3/4"]},
+    {"id": "reassignment-wraps-to-negative", "arguments": ["2147483647", "0", "-1"], "expected": ["-2147483622", "0/1/3/4/5"]},
+    {"id": "carry-reset-wraps-to-nonnegative", "arguments": ["1", "-2147483648", "-1"], "expected": ["-2147483633", "0/3/4"]},
+    {"id": "nested-carry-subtraction-wraps", "arguments": ["1", "-2147483645", "-1"], "expected": ["-2147483599", "0/1/2/3/4"]},
+    {"id": "mark-three-precedes-inversion", "arguments": ["-5", "0", "3"], "expected": ["same-fault", "0/1/3"]},
+    {"id": "mark-four-precedes-optional-tail", "arguments": ["-5", "0", "4"], "expected": ["same-fault", "0/1/3/4"]},
+    {"id": "initial-fault-stops-updates", "arguments": ["1", "0", "0"], "expected": ["same-fault", "0"]}
+  ]
+}

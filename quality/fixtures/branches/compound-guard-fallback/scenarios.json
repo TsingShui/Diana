@@ -1,0 +1,17 @@
+{
+  "evaluate": [
+    {"id": "lower-arm-at-boundary", "arguments": ["3", "99", "-1"], "expected": ["24", "0/7"]},
+    {"id": "lower-arm-enters-tail", "arguments": ["1", "-99", "-1"], "expected": ["2", "0/7/9"]},
+    {"id": "upper-arm-at-boundary", "arguments": ["4", "-1", "-1"], "expected": ["-110", "0/1/4/8/9"]},
+    {"id": "upper-arm-ignores-incoming-carry", "arguments": ["4", "99", "-1"], "expected": ["-110", "0/1/4/8/9"]},
+    {"id": "upper-arithmetic-wraps", "arguments": ["2147483647", "1", "-1"], "expected": ["2147483593", "0/1/4/8/9"]},
+    {"id": "lower-arithmetic-wraps", "arguments": ["-2147483648", "1", "-1"], "expected": ["2147483639", "0/7"]},
+    {"id": "dead-arm-skips-fault", "arguments": ["4", "0", "2"], "expected": ["-110", "0/1/4/8/9"]},
+    {"id": "initial-fault-wins", "arguments": ["4", "0", "0"], "expected": ["same-fault", "0"]},
+    {"id": "upper-prefix-fault-wins", "arguments": ["4", "0", "1"], "expected": ["same-fault", "0/1"]},
+    {"id": "selected-branch-fault-wins", "arguments": ["4", "0", "4"], "expected": ["same-fault", "0/1/4"]},
+    {"id": "upper-carry-reset-fault-wins", "arguments": ["4", "0", "8"], "expected": ["same-fault", "0/1/4/8"]},
+    {"id": "shared-tail-fault-wins", "arguments": ["1", "0", "9"], "expected": ["same-fault", "0/7/9"]},
+    {"id": "lower-arm-bypasses-tail-fault", "arguments": ["3", "0", "9"], "expected": ["24", "0/7"]}
+  ]
+}

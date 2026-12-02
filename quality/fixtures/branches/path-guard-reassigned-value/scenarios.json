@@ -1,0 +1,19 @@
+{
+  "evaluate": [
+    {"id": "xor-under-threshold-still-visits-shared-marks", "arguments": ["-5", "0", "-1"], "expected": ["53", "0/4/9/11/12/13"]},
+    {"id": "reset-under-threshold-still-reaches-mark-twelve", "arguments": ["-5", "-6", "-1"], "expected": ["53", "0/4/9/11/12/13"]},
+    {"id": "shared-entry-fault-propagates", "arguments": ["-5", "0", "11"], "expected": ["same-fault", "0/4/9/11"]},
+    {"id": "shared-continuation-fault-propagates", "arguments": ["-5", "0", "12"], "expected": ["same-fault", "0/4/9/11/12"]},
+    {"id": "shared-tail-fault-keeps-earlier-marks", "arguments": ["-5", "0", "13"], "expected": ["same-fault", "0/4/9/11/12/13"]},
+    {"id": "four-joins-after-negative-xor", "arguments": ["4", "3", "-1"], "expected": ["-48", "0/4/9/10/12/13"]},
+    {"id": "four-joins-after-positive-xor", "arguments": ["4", "4", "-1"], "expected": ["-39", "0/4/9/10/12/13"]},
+    {"id": "four-visits-shared-fault", "arguments": ["4", "3", "12"], "expected": ["same-fault", "0/4/9/10/12"]},
+    {"id": "other-nonnegative-input-returns-directly", "arguments": ["2", "2", "-1"], "expected": ["24", "0/4/9/10"]},
+    {"id": "direct-return-skips-tail-fault", "arguments": ["2", "2", "13"], "expected": ["24", "0/4/9/10"]},
+    {"id": "direct-return-recording-fault", "arguments": ["2", "2", "10"], "expected": ["same-fault", "0/4/9/10"]},
+    {"id": "low-difference-bypasses-shared-entry-fault", "arguments": ["-5", "-7", "11"], "expected": ["-1", "0/1/5/13"]},
+    {"id": "low-difference-visits-tail-fault", "arguments": ["-5", "-7", "13"], "expected": ["same-fault", "0/1/5/13"]},
+    {"id": "minimum-input-negation-wraps", "arguments": ["-2147483648", "-2147483648", "-1"], "expected": ["2147483646", "0/4/9/11/12/13"]},
+    {"id": "difference-wraps-before-branch", "arguments": ["2147483647", "-2147483648", "-1"], "expected": ["-13", "0/4/9/10"]}
+  ]
+}

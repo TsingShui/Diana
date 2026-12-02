@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-path-guard-reassigned-value",
+  "input": "classes.dex",
+  "input_sha256": "629c4a323695f9f066571b8f6ebaa9fd24402cddc8b12ea3ff29c136c330922d",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "PathGuardReassignedValue.java",
+    "PathGuardReassignedValue.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LPathGuardReassignedValue;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

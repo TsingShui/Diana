@@ -1,15 +1,19 @@
 //! Path-sensitive predicate reduction for Java control syntax.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::bdd::{Bdd, BddContext};
-use crate::ir::semantic::{CompletionDomain, CompletionInterpreter, SemanticTransfer};
+use crate::ir::semantic::{
+    CompletionDomain, CompletionInterpreter, SemanticExpressionTransform, SemanticTransfer,
+};
 use crate::ir::{
     analysis::{SourceTypeEnvironment, SsaVar},
     ArgType, BoolExpr, BoolVariable, IfOp, InsnType, InstructionId, PrimitiveType, SemanticCatch,
-    SemanticExpression, SemanticFinally, SemanticFoldError, SemanticLabel, SemanticLeave,
-    SemanticLoopControl, SemanticLoopKind, SemanticNode, SemanticOperation, SemanticPredicate,
-    SemanticStatementKind, SemanticSwitchCase, SemanticVisitor,
+    SemanticExpression, SemanticFinally, SemanticFoldError, SemanticInstructions, SemanticLabel,
+    SemanticLeave, SemanticLeaveKind, SemanticLoopControl, SemanticLoopKind, SemanticNode,
+    SemanticOperation, SemanticPredicate, SemanticStatementKind, SemanticSwitchCase,
+    SemanticVisitor,
 };
 
 pub(super) struct PathConditionSyntax;
@@ -22,7 +26,7 @@ impl PathConditionSyntax {
     ) -> Result<bool, SemanticFoldError> {
         let catalog = PredicateCatalog::collect(root);
         let domain = PathConditionDomain::new(catalog, types);
-        let mut reduction = PathConditionReduction::new(domain);
+        let mut reduction = PathConditionReduction::new(domain, types);
         match reduction.apply(root) {
             Ok(reduced) => {
                 *root = reduced;
@@ -39,7 +43,9 @@ impl PathConditionSyntax {
 struct PredicateCatalog {
     tests: BTreeMap<InstructionId, crate::ir::SemanticOperation>,
     repeated: BTreeSet<InstructionId>,
+    literal_tests: BTreeMap<InstructionId, bool>,
     assignment_variables: BTreeSet<u32>,
+    lexical_selections: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -270,7 +276,9 @@ impl PredicateCatalog {
         let mut catalog = Self {
             tests: BTreeMap::new(),
             repeated: BTreeSet::new(),
+            literal_tests: BTreeMap::new(),
             assignment_variables: BTreeSet::new(),
+            lexical_selections: true,
         };
         catalog.visit_node(root);
         catalog
@@ -282,8 +290,19 @@ impl PredicateCatalog {
         loop {
             match current {
                 SemanticPredicate::Test(test) => {
-                    if self.tests.insert(test.id, test.clone()).is_some() {
+                    let literal = self
+                        .lexical_selections
+                        .then(|| Self::literal_comparison(test))
+                        .flatten();
+                    if let Some(previous) = self.tests.insert(test.id, test.clone()) {
                         self.repeated.insert(test.id);
+                        self.lexical_selections =
+                            self.lexical_selections && Self::same_comparison(&previous, test);
+                        if self.literal_tests.get(&test.id).copied() != literal {
+                            self.literal_tests.remove(&test.id);
+                        }
+                    } else if let Some(literal) = literal {
+                        self.literal_tests.insert(test.id, literal);
                     }
                 }
                 SemanticPredicate::Not(inner) => {
@@ -299,9 +318,83 @@ impl PredicateCatalog {
             current = next;
         }
     }
+
+    fn literal_comparison(test: &SemanticOperation) -> Option<bool> {
+        (test.id.is_valid()
+            && test
+                .operands()
+                .iter()
+                .all(|operand| operand.literal_value().is_some())
+            && test.effects().without_control().is_pure())
+        .then(|| SemanticPredicate::constant_test(test))?
+    }
+
+    fn same_comparison(left: &SemanticOperation, right: &SemanticOperation) -> bool {
+        left.id.is_valid()
+            && left.operation_equivalent(right)
+            && left.effects().without_control().is_pure()
+            && right.effects().without_control().is_pure()
+            && left.compound_target().is_none()
+            && right.compound_target().is_none()
+            && left.operands().len() == right.operands().len()
+            && left
+                .operands()
+                .iter()
+                .zip(right.operands())
+                .all(|(left, right)| Self::same_comparison_operand(left, right))
+    }
+
+    fn same_comparison_operand(left: &SemanticExpression, right: &SemanticExpression) -> bool {
+        if Self::same_leaf(left, right) {
+            return true;
+        }
+        let (Some(left), Some(right)) = (left.as_operation(), right.as_operation()) else {
+            return false;
+        };
+        // Comparisons can carry an inlined arithmetic operation. Its original
+        // identity, operation and scalar operands must all agree.
+        left.id == right.id
+            && left.result == right.result
+            && left.operation_equivalent(right)
+            && left.compound_target().is_none()
+            && right.compound_target().is_none()
+            && left.operands().len() == right.operands().len()
+            && left
+                .operands()
+                .iter()
+                .zip(right.operands())
+                .all(|(left, right)| Self::same_leaf(left, right))
+    }
+
+    fn same_leaf(left: &SemanticExpression, right: &SemanticExpression) -> bool {
+        match (left.as_register(), right.as_register()) {
+            (Some(left), Some(right)) => left == right,
+            _ => ComparisonValue::analyze(left)
+                .zip(ComparisonValue::analyze(right))
+                .is_some_and(|(left, right)| left == right),
+        }
+    }
 }
 
 impl SemanticVisitor for PredicateCatalog {
+    fn enter_node(&mut self, node: &SemanticNode) {
+        self.lexical_selections &= match node {
+            SemanticNode::Empty
+            | SemanticNode::Sequence(_)
+            | SemanticNode::BasicBlock(_)
+            | SemanticNode::If { .. } => true,
+            SemanticNode::Leave(leave) => {
+                leave.condition.is_none()
+                    && leave.cleanup.is_empty()
+                    && matches!(
+                        leave.kind,
+                        SemanticLeaveKind::Return(_) | SemanticLeaveKind::Throw(_)
+                    )
+            }
+            _ => false,
+        };
+    }
+
     fn visit_statement(&mut self, statement: &crate::ir::SemanticStatement) {
         if let Some(assignment) = BooleanAssignment::analyze(statement) {
             self.assignment_variables.insert(assignment.variable);
@@ -324,8 +417,11 @@ struct PathConditionDomain {
     tests: BTreeMap<InstructionId, crate::ir::SemanticOperation>,
     aliases: PredicateAliases,
     volatile_tests: BTreeSet<InstructionId>,
+    literal_tests: BTreeMap<InstructionId, bool>,
+    literal_care: OnceCell<Option<Bdd>>,
     boolean_tests: BTreeMap<InstructionId, BooleanTest>,
     has_assignments: bool,
+    lexical_selections: bool,
 }
 
 impl PathConditionDomain {
@@ -367,13 +463,34 @@ impl PathConditionDomain {
             tests: catalog.tests,
             aliases,
             volatile_tests,
+            literal_tests: catalog.literal_tests,
+            literal_care: OnceCell::new(),
             boolean_tests,
             has_assignments,
+            lexical_selections: catalog.lexical_selections,
         }
     }
 
     fn truth(&self) -> Bdd {
         self.bdd.truth()
+    }
+
+    fn selection_care(&self, care: Bdd) -> Option<Bdd> {
+        let literals = self
+            .literal_care
+            .get_or_init(|| {
+                self.literal_tests.iter().try_fold(
+                    self.truth(),
+                    |known, (&instruction, &expected)| {
+                        let test = self.aliases.instruction(instruction);
+                        let test = if expected { test } else { BoolExpr::not(test) };
+                        let literal = self.bdd.compile(&test).ok()?;
+                        self.bdd.and(known, literal).ok()
+                    },
+                )
+            })
+            .as_ref()?;
+        self.bdd.and(care, *literals).ok()
     }
 
     fn simplify(&self, predicate: SemanticPredicate, care: Bdd) -> PredicateFact {
@@ -1105,15 +1222,17 @@ impl PredicateFact {
     }
 }
 
-struct PathConditionReduction {
+struct PathConditionReduction<'a> {
     domain: PathConditionDomain,
+    types: &'a SourceTypeEnvironment,
     changed: bool,
 }
 
-impl PathConditionReduction {
-    fn new(domain: PathConditionDomain) -> Self {
+impl<'a> PathConditionReduction<'a> {
+    fn new(domain: PathConditionDomain, types: &'a SourceTypeEnvironment) -> Self {
         Self {
             domain,
+            types,
             changed: false,
         }
     }
@@ -1130,13 +1249,26 @@ impl PathConditionReduction {
                 ReductionTask::Visit { node, care, known } => match node {
                     SemanticNode::Sequence(children) => {
                         let mut inputs = Vec::with_capacity(children.len());
-                        // Leaves are emitted without reading path or boolean state.
-                        // Blocks also ignore it when no assignment can be removed.
+                        // Only value selections and assignment elimination need
+                        // the incoming facts at a leaf or statement block.
                         let end = children
                             .iter()
                             .rposition(|node| match node {
-                                SemanticNode::Empty | SemanticNode::Leave(_) => false,
-                                SemanticNode::BasicBlock(_) => self.domain.has_assignments,
+                                SemanticNode::Empty => false,
+                                SemanticNode::Leave(leave) => {
+                                    self.domain.lexical_selections
+                                        && leave
+                                            .value()
+                                            .is_some_and(PathSelections::contains_select)
+                                }
+                                SemanticNode::BasicBlock(block) => {
+                                    self.domain.has_assignments
+                                        || (self.domain.lexical_selections
+                                            && block
+                                                .statements
+                                                .iter()
+                                                .any(PathSelections::statement_contains_select))
+                                }
                                 _ => true,
                             })
                             .map_or(0, |index| index + 1);
@@ -1361,7 +1493,35 @@ impl PathConditionReduction {
                                 true
                             });
                         }
+                        if self.domain.lexical_selections {
+                            let mut selections =
+                                PathSelections::new(&self.domain, self.types, care);
+                            for statement in &mut block.statements {
+                                if PathSelections::statement_contains_select(statement) {
+                                    SemanticInstructions::transform_statement(
+                                        statement,
+                                        &mut selections,
+                                    )?;
+                                }
+                            }
+                            self.changed |= selections.changed;
+                        }
                         results.push(SemanticNode::BasicBlock(block));
+                    }
+                    SemanticNode::Leave(leave) => {
+                        let mut leave = leave.clone();
+                        if self.domain.lexical_selections && leave.condition.is_none() {
+                            if let Some(value) = leave
+                                .value_mut()
+                                .filter(|value| PathSelections::contains_select(value))
+                            {
+                                let mut selections =
+                                    PathSelections::new(&self.domain, self.types, care);
+                                SemanticInstructions::transform_expression(value, &mut selections)?;
+                                self.changed |= selections.changed;
+                            }
+                        }
+                        results.push(SemanticNode::Leave(leave));
                     }
                     SemanticNode::Label { label, body } => {
                         tasks.push(ReductionTask::Rebuild(ReductionFrame::Label(*label)));
@@ -1412,6 +1572,97 @@ impl PathConditionReduction {
             }
         }
         Ok(clustered)
+    }
+}
+
+struct PathSelections<'a> {
+    domain: &'a PathConditionDomain,
+    types: &'a SourceTypeEnvironment,
+    care: Bdd,
+    changed: bool,
+}
+
+impl<'a> PathSelections<'a> {
+    fn new(domain: &'a PathConditionDomain, types: &'a SourceTypeEnvironment, care: Bdd) -> Self {
+        Self {
+            domain,
+            types,
+            care,
+            changed: false,
+        }
+    }
+
+    fn contains_select(value: &SemanticExpression) -> bool {
+        match value {
+            SemanticExpression::Select { .. } => true,
+            SemanticExpression::Operation(operation) => operation.contains_select(),
+            SemanticExpression::Register(_) | SemanticExpression::Literal(_) => false,
+        }
+    }
+
+    fn statement_contains_select(statement: &crate::ir::SemanticStatement) -> bool {
+        match &statement.kind {
+            SemanticStatementKind::Instruction(operation) => operation.contains_select(),
+            SemanticStatementKind::Definition { value, .. } => Self::contains_select(value),
+        }
+    }
+
+    fn is_int(&self, value: &SemanticExpression) -> bool {
+        let ty = match value {
+            SemanticExpression::Register(register) => self.types.register_type(register).ok(),
+            SemanticExpression::Literal(literal) => Some(&literal.ty),
+            SemanticExpression::Operation(operation) => operation
+                .result
+                .as_ref()
+                .and_then(|result| self.types.register_type(result).ok()),
+            SemanticExpression::Select { .. } => None,
+        };
+        ty == Some(&ArgType::INT)
+    }
+
+    fn outcome(&self, condition: &SemanticPredicate) -> Option<bool> {
+        if self.care.is_true()
+            || self.care.is_false()
+            || self.domain.is_volatile(condition)
+            || !condition.effects().is_pure()
+        {
+            return None;
+        }
+        let expression = self.domain.predicate_expression(condition).ok()?;
+        let value = self.domain.bdd.compile(&expression).ok()?;
+        let care = self.domain.selection_care(self.care)?;
+        if care.is_false() {
+            return None;
+        }
+        let constrained = self.domain.bdd.constrain(value, care).ok()?;
+        if constrained.is_true() {
+            Some(true)
+        } else if constrained.is_false() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+impl SemanticExpressionTransform for PathSelections<'_> {
+    fn visits_registers(&self) -> bool {
+        false
+    }
+
+    fn transform_select(
+        &mut self,
+        condition: SemanticPredicate,
+        when_true: SemanticExpression,
+        when_false: SemanticExpression,
+    ) -> SemanticExpression {
+        if self.is_int(&when_true) && self.is_int(&when_false) {
+            if let Some(take_true) = self.outcome(&condition) {
+                self.changed = true;
+                return if take_true { when_true } else { when_false };
+            }
+        }
+        SemanticExpression::select(condition, when_true, when_false)
     }
 }
 
@@ -1548,7 +1799,7 @@ impl ReductionFrame<'_> {
     fn rebuild(
         self,
         mut children: impl ExactSizeIterator<Item = SemanticNode>,
-        reduction: &mut PathConditionReduction,
+        reduction: &mut PathConditionReduction<'_>,
     ) -> Result<SemanticNode, SemanticFoldError> {
         if children.len() != self.child_count() {
             return Err(SemanticFoldError::MalformedWorkStack);

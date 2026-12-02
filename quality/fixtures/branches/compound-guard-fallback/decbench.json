@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-compound-guard-fallback",
+  "input": "classes.dex",
+  "input_sha256": "07c5d2b7a2480c50c0215f59f48e7bd44cc6918063315d7993805257419acb22",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "CompoundGuardFallback.java",
+    "CompoundGuardFallback.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LCompoundGuardFallback;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

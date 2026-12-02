@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "dex-wrapped-entry-predicate-fault",
+  "input": "classes.dex",
+  "input_sha256": "23ae0a6c0d0312fe0fecfccf2954902cff5468b7227bcc8ac41a9726ae558d64",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "WrappedEntryPredicateFault.java",
+    "WrappedEntryPredicateFault.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LWrappedEntryPredicateFault;->evaluate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

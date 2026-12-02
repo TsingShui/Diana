@@ -1,0 +1,12 @@
+{
+  "route": [
+    {"id": "reassigned-zero-visits-protected-effect", "arguments": ["3", "2", "-1"], "expected": ["2", "0/1/2/3/4/5"]},
+    {"id": "reassigned-zero-enters-catch", "arguments": ["3", "2", "4"], "expected": ["same-fault", "0/1/2/3/4/6"]},
+    {"id": "reassigned-one-bypasses-catch", "arguments": ["4", "-2", "4"], "expected": ["9", "0/1/2/3/5"]},
+    {"id": "direct-entry-enters-catch", "arguments": ["1", "2", "4"], "expected": ["same-fault", "0/4/6"]},
+    {"id": "original-zero-bypasses-catch", "arguments": ["0", "2", "4"], "expected": ["2", "0/1/2/5"]},
+    {"id": "earlier-fault-outside-catch", "arguments": ["3", "2", "3"], "expected": ["same-fault", "0/1/2/3"]},
+    {"id": "later-fault-outside-catch", "arguments": ["3", "2", "5"], "expected": ["same-fault", "0/1/2/3/4/5"]},
+    {"id": "threshold-inclusive", "arguments": ["2", "-1", "-1"], "expected": ["-12", "0/1/2/3/4/5"]}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "evaluate": [
+    {"id": "negative-bypasses-guard", "arguments": ["-5", "9", "1"], "expected": ["-55", "0/4"]},
+    {"id": "zero-enters-guard", "arguments": ["0", "0", "-1"], "expected": ["0", "0/1/4"]},
+    {"id": "incoming-minus-one-is-overwritten", "arguments": ["3", "-1", "2"], "expected": ["33", "0/1/4"]},
+    {"id": "negated-arm-remains-unreachable", "arguments": ["3", "-1", "3"], "expected": ["33", "0/1/4"]},
+    {"id": "positive-product-wraps", "arguments": ["2147483647", "0", "-1"], "expected": ["2147483637", "0/1/4"]},
+    {"id": "negative-product-wraps", "arguments": ["-2147483648", "0", "-1"], "expected": ["-2147483648", "0/4"]},
+    {"id": "first-mark-throws", "arguments": ["3", "-1", "0"], "expected": ["same-fault", "0"]},
+    {"id": "guard-mark-throws", "arguments": ["3", "-1", "1"], "expected": ["same-fault", "0/1"]},
+    {"id": "shared-mark-throws", "arguments": ["3", "-1", "4"], "expected": ["same-fault", "0/1/4"]}
+  ]
+}

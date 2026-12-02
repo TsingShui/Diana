@@ -1,0 +1,18 @@
+{
+  "evaluate": [
+    {"id": "lower-boundary", "arguments": ["4", "99", "-1"], "expected": ["-13", "0/1/11/12/13"]},
+    {"id": "upper-boundary", "arguments": ["5", "-99", "-1"], "expected": ["-12", "0/8/10/11/12/13"]},
+    {"id": "minimum-input-takes-lower-path", "arguments": ["-2147483648", "4", "-1"], "expected": ["-13", "0/1/11/12/13"]},
+    {"id": "upper-subtraction-wrap-is-overwritten", "arguments": ["2147483647", "1", "-1"], "expected": ["-12", "0/8/10/11/12/13"]},
+    {"id": "lower-dead-arm-bypasses-fault", "arguments": ["4", "0", "7"], "expected": ["-13", "0/1/11/12/13"]},
+    {"id": "upper-dead-arm-bypasses-fault", "arguments": ["5", "0", "9"], "expected": ["-12", "0/8/10/11/12/13"]},
+    {"id": "initial-fault-wins", "arguments": ["5", "0", "0"], "expected": ["same-fault", "0"]},
+    {"id": "lower-prefix-fault-wins", "arguments": ["4", "0", "1"], "expected": ["same-fault", "0/1"]},
+    {"id": "upper-prefix-fault-wins", "arguments": ["5", "0", "8"], "expected": ["same-fault", "0/8"]},
+    {"id": "upper-only-fault-wins", "arguments": ["5", "0", "10"], "expected": ["same-fault", "0/8/10"]},
+    {"id": "lower-path-bypasses-upper-fault", "arguments": ["4", "0", "10"], "expected": ["-13", "0/1/11/12/13"]},
+    {"id": "lower-path-shared-entry-fault", "arguments": ["4", "0", "11"], "expected": ["same-fault", "0/1/11"]},
+    {"id": "upper-path-shared-continuation-fault", "arguments": ["5", "0", "12"], "expected": ["same-fault", "0/8/10/11/12"]},
+    {"id": "upper-path-shared-tail-fault", "arguments": ["5", "0", "13"], "expected": ["same-fault", "0/8/10/11/12/13"]}
+  ]
+}

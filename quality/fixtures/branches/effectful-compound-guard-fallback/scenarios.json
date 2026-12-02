@@ -1,0 +1,15 @@
+{
+  "evaluate": [
+    {"id": "true-prefix-takes-guard", "arguments": ["4", "1", "-1"], "expected": ["-110", "0/1/allow(1)/4/8/9"]},
+    {"id": "false-prefix-reaches-decisive-comparison", "arguments": ["4", "0", "-1"], "expected": ["-110", "0/1/allow(0)/4/8/9"]},
+    {"id": "prefix-reads-second-argument", "arguments": ["5", "-3", "-1"], "expected": ["-121", "0/1/allow(-3)/4/8/9"]},
+    {"id": "low-input-bypasses-prefix", "arguments": ["3", "1", "10"], "expected": ["24", "0/7"]},
+    {"id": "low-input-reaches-shared-mark", "arguments": ["1", "-5", "10"], "expected": ["2", "0/7/9"]},
+    {"id": "prefix-fault-precedes-comparison", "arguments": ["4", "1", "10"], "expected": ["same-fault", "0/1/allow(1)"]},
+    {"id": "false-prefix-reaches-mark-four-fault", "arguments": ["4", "0", "4"], "expected": ["same-fault", "0/1/allow(0)/4"]},
+    {"id": "earlier-fault-skips-prefix", "arguments": ["4", "1", "1"], "expected": ["same-fault", "0/1"]},
+    {"id": "later-fault-preserves-prefix-order", "arguments": ["4", "1", "9"], "expected": ["same-fault", "0/1/allow(1)/4/8/9"]},
+    {"id": "high-result-wraps", "arguments": ["2147483647", "0", "-1"], "expected": ["2147483593", "0/1/allow(0)/4/8/9"]},
+    {"id": "low-result-wraps", "arguments": ["-2147483648", "7", "-1"], "expected": ["2147483639", "0/7"]}
+  ]
+}
