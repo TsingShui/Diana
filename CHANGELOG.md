@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.32 - 2026-12-02
+
+- Added `frida-hook` to list DEX Java methods and generate passive Frida agents
+  with a Java bridge import and optional class-loader selection.
+- Preserved branch values, shared switch continuations, and exception effects
+  when recovering DEX conditions and return expressions.
+- Improved DecBench report status handling, checkpoint replay, and coverage
+  validation. Added DEX and JVM regression fixtures.
+
 ## 0.4.31 - 2026-11-29
 
 - Recovered terminal boolean guards as short-circuit returns while preserving
