@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 import json
 from pathlib import Path, PurePosixPath
@@ -185,6 +185,7 @@ class Site:
     choices: tuple[tuple[int, bool], ...] = ()
     constructor: str | None = None
     direct_target: tuple[str, str] | None = None
+    opening: int | None = field(default=None, compare=False, repr=False)
 
     @property
     def key(self):
@@ -446,7 +447,8 @@ class View:
                 name = self.words[opening - 1]
                 if not IDENTIFIER.fullmatch(name) or name in KEYWORDS:
                     continue
-            site = Site(name, self.arguments(opening), self.tokens[opening - 1].line, choices_at(opening), constructor)
+            site = Site(name, self.arguments(opening), self.tokens[opening - 1].line,
+                        choices_at(opening), constructor, opening=opening)
             result.append((closing, site))
         return [site for _, site in sorted(result, key=lambda item: item[0])]
 
@@ -476,6 +478,20 @@ class View:
         # The audited expression subset uses explicit primitive declarations. If
         # shadowing yields contradictory declarations, abstain instead of guessing.
         kinds = set()
+        if class_body is None and not qualified:
+            # An exported fragment has no class scope. Read only the actual
+            # declaration owning this body, never the expected slot type.
+            for method, body in self.method_layouts(member):
+                if body != first:
+                    continue
+                for parameter in self.arguments(method + 1):
+                    if parameter and parameter[-1] == name:
+                        declared = parameter[:-1]
+                        if declared[:1] == ("final",):
+                            declared = declared[1:]
+                        suffix = ("[", "]") if dimension else ()
+                        if declared and declared[1:] == suffix and declared[0] in PRIMITIVE_NAMES.values():
+                            kinds.add(declared[0])
         for index, word in enumerate(self.words):
             if word != name or not index:
                 continue
@@ -488,6 +504,68 @@ class View:
             elif not dimension and declaration[-1] in {"char", "int", "byte", "short", "long", "float", "double"}:
                 kinds.add(declaration[-1])
         return next(iter(kinds)) if len(kinds) == 1 else None
+
+    def nested_argument_type(self, words, bounds, member, producer):
+        """Match an inlined result to a unique source/DEX producer on a typed method parameter."""
+        if not producer or len(words) != 6 or words[1:4] != (".", producer["name"], "(") or words[-1] != ")":
+            return None
+        # Limit this proof to one narrow primitive input of established type.
+        descriptor = producer["descriptor"]
+        arguments = parameter_types(descriptor)
+        if (len(arguments) != 1 or arguments[0] not in {"B", "C", "S", "I"}
+                or self.argument_type(words[4:5], bounds, member) != PRIMITIVE_NAMES[arguments[0]]):
+            return None
+        receiver = words[0]
+        owner = producer["owner"]
+        slots = member_parts(member)[2]
+        for method, body in self.method_layouts(member):
+            if body != bounds[0]:
+                continue
+            parameters = self.arguments(method + 1)
+            same_name = [kind for arg, kind in zip(parameters, slots) if arg[-1:] == (receiver,)]
+            if same_name != [owner]:
+                return None
+            return PRIMITIVE_NAMES.get(descriptor.split(")", 1)[1])
+        return None
+
+    def observed_argument(self, site, index, descriptor, bounds):
+        argument = site.arguments[index]
+        value = literal_value(argument)
+        if value is not None:
+            return value
+        kind = parameter_types(descriptor)[index]
+        # DEX records the raw register word. Only positive floating zero
+        # shares the integer-zero bit pattern in a float parameter.
+        if kind == "F" and re.fullmatch(r"0(?:[.]0+)?[fF]", "".join(argument)):
+            return ["integer", 0]
+        if (not kind.startswith("L") or len(argument) != 1 or not IDENTIFIER.fullmatch(argument[0])
+                or site.opening is None):
+            return None
+        return self.local_field_read(argument[0], site.opening, bounds)
+
+    def local_field_read(self, name, opening, bounds):
+        """Resolve a single, unconditional local initialized from a named field."""
+        first, last = bounds
+        found = None
+        words = self.words
+        for index in range(first + 1, last):
+            if words[index] != name:
+                continue
+            if (index >= first + 2 and words[index - 2] in ("{", ";", "}")
+                    and IDENTIFIER.fullmatch(words[index - 1]) and words[index + 1] == "="
+                    and self.scopes[index] == first and index + 5 < opening
+                    and words[index + 5] == ";"):
+                if found is not None:
+                    return None
+                found = literal_value(words[index + 2:index + 5])
+                if not found or found[0] != "field":
+                    return None
+            elif (found is None or words[index - 1] not in ("(", ",", "return", "&", "|", "!", "?", ":")
+                  or words[index + 1] not in (".", ",", ")", ";")):
+                # A conflicting declaration, write or unsupported use leaves
+                # the value unknown even if the spelling looks plausible.
+                return None
+        return found
 
 
 def parameter_matches(argument, descriptor):
@@ -613,19 +691,29 @@ def instructions(dex, code):
 
     values_supported = values_supported and branch_targets <= {record[0] for record in records}
     facts = {}
+    pending_result = None
     for pc, offset, word, opcode in records:
+        result, pending_result = pending_result, None
         if pc in branch_targets:
             facts.clear()
+            result = None
         if opcode in INVOKES:
             target = U16.unpack_from(dex.data, offset + 2)[0]
             owner, name, descriptor = method_ref(dex, target)
             arguments = register_arguments(word, U16.unpack_from(dex.data, offset + 4)[0],
                                            opcode, descriptor, facts) if values_supported else []
+            if opcode in (0x6e, 0x72, 0x74, 0x78) and descriptor.endswith(")C"):
+                pending_result = ["result", pc]
             yield {"pc": pc, "owner": owner, "name": name, "descriptor": descriptor,
                    "arguments": arguments}
         if not values_supported:
             continue
-        if opcode == 0x12:
+        if opcode == 0x0a and result is not None:
+            # A narrow move-result must immediately follow the invocation.
+            # No such link survives a transfer, handler, or an unknown write.
+            facts.clear()
+            facts[word >> 8] = result
+        elif opcode == 0x12:
             facts[(word >> 8) & 15] = ["integer", signed(word >> 12, 4)]
         elif opcode == 0x13:
             facts[word >> 8] = ["integer", signed(U16.unpack_from(dex.data, offset + 2)[0], 16)]
@@ -819,15 +907,26 @@ def verify_obligation(obligation, method, source, bounds, body, dex_sites):
         report["argument_values"] = source_values
     elif mode == "char_arguments":
         report["arguments"] = []
-        for site in source_sites:
+        producers = []
+        for site, invoke in zip(source_sites, original):
             arguments = []
+            typed = {}
             for index, kind in enumerate(parameter_types(keys[site.key]["descriptor"])):
                 if kind != "C":
                     continue
                 if source.argument_type(site.arguments[index], bounds, method["member"]) != "char":
                     return check(obligation, "SETUP_ERROR", detail="source char argument is not established")
                 arguments.append(index)
+                source_value = invoke["arguments"][index] if invoke.get("arguments") else None
+                if source_value and source_value[0] == "result":
+                    result = next((row for row in dex_sites if row["pc"] == source_value[1]), None)
+                    if result and (sum(target_key(row) == target_key(result) for row in dex_sites)
+                                   == sum(row.key == target_key(result) for row in body) == 1):
+                        typed[str(index)] = {key: result[key] for key in ("owner", "name", "descriptor", "pc")}
             report["arguments"].append(arguments)
+            producers.append(typed)
+        if any(producers):
+            report["argument_results"] = producers
     return {"expected": report}
 
 
@@ -1007,14 +1106,25 @@ def compare(case: dict, publication: dict) -> list[dict]:
         unknown = False
         if same and kind == "char_arguments":
             positions = expected["arguments"]
-            values = [[view.argument_type(site.arguments[index], bounds, case["member"]) for index in indexes]
-                      for site, indexes in zip(selected, positions)]
+            producers = expected.get("argument_results", [{}] * len(positions))
+            values = []
+            site_counts = Counter(site.key for site in sites)
+            for site, indexes, typed in zip(selected, positions, producers):
+                group = []
+                for index in indexes:
+                    argument = site.arguments[index]
+                    actual = view.argument_type(argument, bounds, case["member"])
+                    producer = typed.get(str(index))
+                    if actual is None and producer and site_counts[target_key(producer)] == 1:
+                        actual = view.nested_argument_type(argument, bounds, case["member"], producer)
+                    group.append(actual)
+                values.append(group)
             observed["argument_types"] = values
             unknown = any(value is None for group in values for value in group)
             same = values == [["char"] * len(group) for group in positions]
         elif same and kind == "argument_values":
-            values = [[literal_value(site.arguments[index]) for index in obligation["argument_indexes"]]
-                      for site in selected]
+            values = [[view.observed_argument(site, index, targets[site.key]["descriptor"], bounds)
+                       for index in obligation["argument_indexes"]] for site in selected]
             observed["argument_values"] = values
             unknown = any(value is None for group in values for value in group)
             same = values == expected["argument_values"]

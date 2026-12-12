@@ -75,6 +75,12 @@ python3 quality/decbench run --binary target/debug/diana \
   --revision "$(git rev-parse HEAD)" --output .cache/decbench/switch.json
 ```
 
+To find new Android behavior regressions, [evolve synthetic DEX
+cases](decbench/README.md#evolve-synthetic-dex-cases). The search pairs
+generated source execution with independent DEX replay. It can run two
+Diana builds on the same APK, minimize discrepancies and replay archived
+programs before the next search.
+
 ## Source-aligned APK reviews
 
 Public application reviews record pinned APK and source provenance, selection

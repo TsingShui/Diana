@@ -260,6 +260,69 @@ class CorpusOraclesTest(unittest.TestCase):
                 result, = compare(case, {"text": capture(body)})
                 self.assertEqual(result["status"], expected)
 
+    def test_fragment_parameter_type_is_read_from_the_declaration(self):
+        member = OWNER + "->consume(C)V"
+        view = View("void consume(final char symbol) { print(symbol); }")
+        bounds = view.method_body(member)
+        self.assertEqual(view.argument_type(("symbol",), bounds, member), "char")
+        self.assertIsNone(view.argument_type(("other",), bounds, member))
+        shadowed = View("void consume(char c) { { int c = 4; print(c); } }")
+        self.assertIsNone(shadowed.argument_type(("c",), shadowed.method_body(member), member))
+
+    def test_zero_word_keeps_its_float_parameter_and_sign(self):
+        case = case_for(capture("send(0);"), "argument_values",
+                        [invoke("send", "(F)V", 3, arguments=[["integer", 0]])], [0])
+        for expression, expected in (("0.0f", "PASS"), ("0F", "PASS"), ("-0.0f", "UNCHECKED"),
+                                     ("0.1f", "UNCHECKED"), ("1", "FAIL")):
+            with self.subTest(expression=expression):
+                result, = compare(case, {"text": capture(f"send({expression});")})
+                self.assertEqual(result["status"], expected)
+        integer = case_for(capture("send(0);"), "argument_values",
+                           [invoke("send", "(I)V", 1, arguments=[["integer", 0]])], [0])
+        result, = compare(integer, {"text": capture("send(0.0f);")})
+        self.assertEqual(result["status"], "UNCHECKED")
+
+    def test_local_static_field_witness_rejects_rebinding_and_missing_dominance(self):
+        case = case_for(capture("send(Mode.ON);"), "argument_values",
+                        [invoke("send", "(Lsample/Mode;)V", 4, arguments=[["field", "Mode", "ON"]])], [0])
+        for body, expected in (
+            ("Mode m = Mode.ON; send(m);", "PASS"),
+            ("Mode m = Mode.OFF; send(m);", "FAIL"),
+            ("Mode m = Mode.ON; m = Mode.OFF; send(m);", "UNCHECKED"),
+            ("Mode m = Mode.ON; if (choice) { m = Mode.OFF; } send(m);", "UNCHECKED"),
+            ("if (choice) { Mode m = Mode.ON; } send(m);", "UNCHECKED"),
+            ("send(m); Mode m = Mode.ON;", "UNCHECKED"),
+            ("Mode m = Mode.ON; { Mode m = Mode.ON; send(m); }", "UNCHECKED"),
+        ):
+            with self.subTest(body=body):
+                result, = compare(case, {"text": capture(body)})
+                self.assertEqual(result["status"], expected)
+
+    def test_inlined_character_result_needs_an_independent_unique_producer(self):
+        member = OWNER + "->test(Lsample/Buffer;I)V"
+        before = "void test(Buffer text, int off) { char v = text.read(off); send(v); }"
+        source = View(before)
+        bounds = source.method_body(member)
+        producer = invoke("read", "(I)C", 5, "Lsample/Buffer;")
+        consumer = invoke("send", "(C)V", 9, arguments=[["result", 5]])
+        obligation = {"id": "char", "kind": "char_arguments", "description": "char view",
+                      "targets": [{"owner": OWNER, "name": "send", "descriptor": "(C)V"}]}
+        case = {"member": member, "obligations": [obligation]}
+        for original, expression, outcome in (
+            ([producer, consumer], "text.read(off)", "PASS"),
+            ([producer, consumer], "other.read(off)", "UNCHECKED"),
+            ([producer, consumer], "text.read(unknown)", "UNCHECKED"),
+            ([producer, consumer], "text.value(off)", "UNCHECKED"),
+            ([producer, consumer], "(int) text.read(off)", "FAIL"),
+            ([producer, {**consumer, "arguments": [None]}], "text.read(off)", "UNCHECKED"),
+            ([producer, {**producer, "pc": 1}, consumer], "text.read(off)", "UNCHECKED"),
+        ):
+            with self.subTest(original=original, expression=expression):
+                verified = verify_obligation(obligation, case, source, bounds, source.calls(bounds), original)
+                text = "void test(Buffer text, int off) { send(" + expression + "); }"
+                result, = compare(dict(case, verified=[verified]), {"text": text})
+                self.assertEqual(result["status"], outcome)
+
     def test_duplicate_or_changed_source_member_cannot_establish_oracle(self):
         source = capture("consume();").encode("utf-8")
         method = {"member": MEMBER, "source": {

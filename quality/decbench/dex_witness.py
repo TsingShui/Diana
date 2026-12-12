@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from operator import add, mul, xor
+from operator import add, and_, mul, or_, sub, xor
 from pathlib import Path
 from typing import Callable, Protocol
 from zipfile import BadZipFile, ZipFile
@@ -39,11 +39,18 @@ COMPARE = {
     "gt": lambda x, y: x > y,
     "le": lambda x, y: x <= y,
 }
+
+
+def reverse_subtract(source, literal):
+    return literal - source
+
+
+# The immediate subtract opcodes reverse the operand order.
 INT_ARITHMETIC = {
-    0x90: add, 0x97: xor,  # 23x
-    0xb0: add, 0xb2: mul,  # 12x /2addr
-    0xd0: add, 0xd2: mul,  # 22s /lit16
-    0xd8: add, 0xda: mul,  # 22b /lit8
+    0x90: add, 0x91: sub, 0x92: mul, 0x95: and_, 0x96: or_, 0x97: xor,
+    0xb0: add, 0xb1: sub, 0xb2: mul, 0xb5: and_, 0xb6: or_, 0xb7: xor,
+    0xd0: add, 0xd1: reverse_subtract, 0xd2: mul, 0xd5: and_, 0xd6: or_, 0xd7: xor,
+    0xd8: add, 0xd9: reverse_subtract, 0xda: mul, 0xdd: and_, 0xde: or_, 0xdf: xor,
 }
 MISSING = object()
 
@@ -304,6 +311,11 @@ def program(artifact, input_sha256, at, member):
     entry, owner, index = map(int, locator.groups())
     with ZipFile(artifact) as archive:
         dex = read_dex(archive, entry)
+    return dex_program(dex, owner, index, member)
+
+
+def dex_program(dex, owner, index, member):
+    """Prepare a bounded program from an already selected DEX image."""
     code = method_code(dex, owner, index, member)
     if code % 4:
         raise ValueError("selected DEX code item is unaligned")
@@ -615,6 +627,10 @@ class Execution:
                     self.store((word >> 8) & 15, signed(word >> 12, 4))
                 elif opcode == 0x13:
                     self.store(word >> 8, signed(operands[0], 16))
+                elif opcode == 0x14:
+                    self.store(word >> 8, signed_word_pair(operands, 0))
+                elif opcode == 0x15:
+                    self.store(word >> 8, signed(operands[0], 16) << 16)
                 elif opcode in (0x1a, 0x1b):
                     index = operands[0] if opcode == 0x1a else operands[0] | operands[1] << 16
                     self.store(word >> 8, self.program.dex.string(index))
@@ -646,6 +662,12 @@ class Execution:
                     self.trace.append({"pc": pc, "op": "read-static", "member": list(target), "value": show_value(value)})
                 elif opcode in INVOKES:
                     self.invoke(instruction)
+                elif opcode in (0x7b, 0x7c):
+                    operand = self.read(word >> 12)
+                    if not check_value(operand, "I"):
+                        raise Unavailable("unary arithmetic requires a modeled 32-bit integer")
+                    value = -operand if opcode == 0x7b else ~operand
+                    self.store((word >> 8) & 15, signed(value & 0xffff_ffff, 32))
                 elif opcode in INT_ARITHMETIC:
                     self.integer_arithmetic(instruction)
                 elif opcode:

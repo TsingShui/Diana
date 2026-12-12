@@ -240,13 +240,40 @@ def source_environment(view, owner):
     return package, imports, wildcard, nested_names, body
 
 
+def exported_return_type(prefix, arguments):
+    """Remove a single method type parameter only when the signature does not depend on it."""
+    clean = remove_annotations(prefix)
+    if not clean or clean[0] != "<":
+        return prefix
+    # A generic throws clause need not affect any erased descriptor slot.
+    # Do not infer a return or parameter type from a type variable's bound.
+    try:
+        end = clean.index(">")
+    except ValueError:
+        return prefix
+    if (end < 2 or not IDENTIFIER.fullmatch(clean[1])
+            or end != 2 and (clean[2] != "extends" or qualified(clean[3:end]) is None)):
+        return prefix
+    returns = clean[end + 1:]
+    if clean[1] in returns or any(clean[1] in parameter[:-1] for parameter in arguments):
+        return prefix
+    return returns
+
+
 def method_declarations(view, class_body, *, include_declarations=False):
     words = view.words
     boundary = class_body + 1
     result = []
+    through = class_body
     for index in range(class_body + 1, view.ends[class_body]):
+        if index <= through:
+            continue
         word = words[index]
         scope = view.scopes[index]
+        if include_declarations and word == "(" and scope == class_body:
+            # Array-valued annotation arguments have their own braces. Their
+            # closing brace cannot be the boundary of a previous member.
+            through = view.ends[index]
         if word == "}" and scope is not None and view.scopes[scope] == class_body:
             boundary = index + 1
         if scope != class_body:
@@ -269,6 +296,8 @@ def method_declarations(view, class_body, *, include_declarations=False):
         if arguments is None or any(not argument or not IDENTIFIER.fullmatch(argument[-1]) for argument in arguments):
             continue
         returns = words[boundary:index - 1]
+        if include_declarations:
+            returns = exported_return_type(returns, arguments)
         if declaration_type(returns) is None:
             continue
         closing = view.ends.get(body, body)

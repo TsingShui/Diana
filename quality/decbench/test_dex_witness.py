@@ -162,6 +162,19 @@ class DexWitnessTest(unittest.TestCase):
 
     def test_integer_arithmetic_decodes_operands_and_wraps(self):
         cases = [
+            ("const", (0x0014, 0xabcd, 0x8000), (), 1, INT_MIN + 0xabcd),
+            ("const/high16", (0x0015, 0xffff), (), 1, -65536),
+            ("neg-int", (0x107b,), (INT_MIN,), 2, INT_MIN),
+            ("not-int", (0x107c,), (INT_MIN,), 2, INT_MAX),
+            ("sub-int", (0x0091, 0x0201), (INT_MIN, 1), 3, INT_MAX),
+            ("sub-int/2addr", (0x10b1,), (9, 5), 2, 4),
+            ("mul-int", (0x0092, 0x0201), (INT_MAX, 2), 3, -2),
+            ("rsub-int/lit8", (0x00d9, 0xff01), (3,), 2, -4),
+            ("rsub-int", (0x10d1, 0x8000), (-3,), 2, -32765),
+            ("xor-int/2addr", (0x10b7,), (9, -1), 2, -10),
+            ("xor-int/lit8", (0x00df, 0xff01), (INT_MAX,), 2, INT_MIN),
+            ("or-int/lit16", (0x10d6, 0x8000), (1,), 2, -32767),
+            ("and-int/lit8", (0x00dd, 0x0301), (-2,), 2, 2),
             ("add-int", (0x0090, 0x0201), (INT_MAX, 1), 3, INT_MIN),
             ("xor-int", (0x0097, 0x0201), (INT_MIN, -1), 3, INT_MAX),
             ("add-int/2addr", (0x10B0,), (INT_MIN, -1), 2, INT_MAX),

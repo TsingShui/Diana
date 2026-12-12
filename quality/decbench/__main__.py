@@ -106,6 +106,21 @@ def parse_args():
     run.add_argument("--jobs", default=4, type=positive)
     run.add_argument("--timeout", default=45, type=positive)
     run.add_argument("--output", type=absolute)
+    evolve = commands.add_parser("evolve", help="grow and reduce generated Android behavior challenges")
+    evolve.add_argument("--binary", required=True, type=absolute, help="Diana executable driving the search")
+    evolve.add_argument("--candidate", type=absolute, help="test a second build on exactly the same APKs")
+    evolve.add_argument("--d8", required=True, type=absolute, help="Android build-tools d8 executable")
+    evolve.add_argument("--profile", choices=("core", "stress"), default="core",
+                        help="grammar for fresh methods; stress combines loops, handlers and shared exits")
+    evolve.add_argument("--fresh-only", action="store_true",
+                        help="use independent seeds in every round, without parents, mutation or reduction")
+    evolve.add_argument("--seed", default=0, type=int)
+    evolve.add_argument("--population", default=80, type=positive, help="methods per batch, up to 128")
+    evolve.add_argument("--rounds", default=3, type=int, help="1 to 64 search rounds, or 0 for replay only")
+    evolve.add_argument("--shrink", default=0, type=int, help="additional reduction rounds, up to 8")
+    evolve.add_argument("--parents", type=absolute, help="replay a previous cases.json before generating more methods")
+    evolve.add_argument("--timeout", default=45, type=positive, help="seconds per subprocess")
+    evolve.add_argument("--output", type=absolute, required=True, help="new evidence directory")
     diff = commands.add_parser("compare", help="compare two completed evaluation reports")
     diff.add_argument("--baseline", required=True, type=absolute)
     diff.add_argument("--candidate", required=True, type=absolute)
@@ -279,6 +294,10 @@ def cases_for_metric(cases: list[dict], metric: str | None) -> list[dict]:
 def main() -> int:
     args = parse_args()
     try:
+        if args.command == "evolve":
+            import evolve
+
+            return evolve.run(args)
         if args.command == "bench":
             import corpus_bench
 

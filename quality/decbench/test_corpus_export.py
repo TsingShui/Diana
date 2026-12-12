@@ -40,6 +40,27 @@ class Probe {
         self.assertFalse(result["5"]["has_body"])
         self.assertEqual(result["5"]["issues"], [diagnostic])
 
+    def test_array_annotation_and_generic_throws_keep_the_exact_return_type(self):
+        path = self.root / "Probe.java"
+        path.write_text("""package sample;
+class Probe {
+    @Tags({"first", "second"}) private void annotated() {}
+    public static <E extends Throwable> String read(int i) throws E { return null; }
+    public static <String extends Throwable> String shadow(int i) throws String { return null; }
+    public static <String> int input(String x) { return 0; }
+}
+""")
+        owner = "Lsample/Probe;"
+        methods = [(str(index), owner + "->" + signature) for index, signature in enumerate((
+            "annotated()V", "read(I)Ljava/lang/String;", "read(I)Ljava/lang/Integer;",
+            "shadow(I)Ljava/lang/String;", "input(Ljava/lang/String;)I",
+        ))]
+        result = corpus_export.collect(self.root, path, owner, methods, {owner}, [])
+        self.assertTrue(result["0"]["text"].startswith("@Tags("))
+        self.assertTrue(result["1"]["text"].startswith("public static <E extends Throwable>"))
+        for index in ("2", "3", "4"):
+            self.assertIn("error", result[index])
+
     def test_original_generated_import_keeps_other_type_attribution_available(self):
         path = self.root / "Probe.java"
         owner = "Lsample/Probe;"

@@ -48,6 +48,93 @@ reused only for the same executable, input bytes, evaluator, oracle and selectio
 Collection errors and unchecked suites are attempted again. Omit `--resume`
 when reproducing a finding or measuring execution time.
 
+## Evolve synthetic DEX cases
+
+`evolve` searches for Android methods whose recovered behavior disagrees
+with their original code. It generates its own programs and test inputs.
+Use a JDK with the compiler module, Android build-tools D8 and a new output
+directory. Only the test harness needs those tools. The command does not
+accept an application, source file or arbitrary Java snippet as a test case.
+
+```sh
+python3 quality/decbench evolve --binary "$BASE" --candidate "$CANDIDATE" \
+  --d8 "$D8" --profile stress --seed 53000 --population 88 --rounds 10 \
+  --shrink 5 --output .cache/decbench/paired
+python3 quality/decbench evolve --binary "$CANDIDATE" --d8 "$D8" \
+  --parents .cache/decbench/paired/cases.json --rounds 0 \
+  --output .cache/decbench/replayed
+```
+
+Set `BASE` and `CANDIDATE` to separate Diana executables and `D8` to
+the build-tools `d8` launcher. Omit `--candidate` to search one build.
+The default `core` profile covers nested and successive conditionals,
+early returns, catches, finally, switches, bounded loops and straight-line
+expressions. The `stress` profile adds fallthrough, multiple loop exits,
+caught loop updates, cleanup around loops, nested switches, nested catches,
+interacting decisions and early returns through cleanup.
+
+### What the search measures
+
+1. A seed and bounded edits select a program from a closed grammar. An
+   authored call `Tap.at(tag, value)` records the pair, then throws a single
+   known exception object for the selected tag or returns `3 * value + tag`
+   with 32-bit wraparound. Each of 17 input pairs runs with no fault and
+   once per distinct tag. A tag can be unreachable or appear more than once.
+2. Compile the authored methods without debug information. D8 produces
+   a DEX for API 24. An independent interpreter reads the original code
+   items and checks call order, arguments, return values and escaping
+   exception identity against the source execution before Diana runs.
+3. Both arms receive the same generated APK. The ordinary `get-class`
+   command publishes each class. Only recovered methods within the
+   restricted syntax accepted by the recorder run against the same stubs.
+   A body outside this subset or a compiler rejection is `UNCHECKED`.
+   A stalled recorder retries siblings separately, up to four attempts.
+   A trace beyond the 4,096-character recording threshold is a divergence
+   only when the reference finished within the bound. No APK is executed.
+4. The binary named by `--binary` alone drives the next generation.
+   Prioritize discrepancies across program families and failure kinds,
+   then programs with novel DEX paths. At least a quarter of each new
+   generation uses fresh seeds. The candidate cannot change the selection.
+   Optional reductions keep the original input, selected tag and first
+   difference category. A successful reduction need not be minimal.
+
+Use `--fresh-only` for a separate evaluation with a new seed after fixing
+the candidate. Every round then uses new programs, independently of either
+binary's results. This mode excludes `--parents` and `--shrink`.
+
+The defaults are 80 methods per batch, three search rounds and no reduction.
+Limits are 128 methods per batch, 64 search rounds, eight reduction rounds,
+32 edits per recipe and 160 nodes per edited program. `--timeout` bounds
+each subprocess in seconds. `--parents` first replays up to 512 recipes from
+one archive. Use zero rounds for replay alone or a positive count to
+continue mutation. A replay rebuilds the methods and can assign different
+physical locators.
+
+### Reading the evidence
+
+`report.json` records seeds, parent IDs, tool provenance, per-arm counts,
+the first differing scenario for each failing method and its DEX trace.
+Each batch directory retains the source, DEX, APK, submitted scenarios
+and raw publications. `cases.json` and any further numbered archives
+hold every failing and unchecked recipe. With no failures or gaps, up to
+eight diverse examples are retained. Replay each archive listed under
+`archives` for complete coverage of the retained cases.
+
+On paired runs `fixed` and `regressions` count individual scenarios that
+changed verdict in opposite directions. `lost` counts baseline scenarios
+that the candidate could no longer check. A pass requires the selected
+arm to have no mismatches, missing observations or publication issues.
+Exit status is 0 for a pass, 1 for a completed failing evaluation and 2
+for incomplete evidence or setup errors. The report distinguishes them.
+
+Generated neighbors and reductions are correlated. Report separate
+fresh-seed runs alongside the discovery run. Before adopting a repair,
+reduce the cause into an [authored fixture](../../docs/diana/FIXTURES.md)
+and recheck both it and an additional interaction on the same prepared
+input. See the [cleanup result](../fixtures/exceptions/cleanup-results/)
+and [nested cleanup](../fixtures/exceptions/cleanup-results-nested/)
+examples. A passing sample covers only its modeled observations.
+
 ## Replay a public APK corpus
 
 `corpora` lists the opt-in projects. The checked-in manifests pin the APK release,
