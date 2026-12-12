@@ -226,11 +226,20 @@ impl<'a> ImageSet<'a> {
                     LogicalDex(u32::try_from(logical).map_err(|_| InputError::PlatformCapacity)?);
                 if let Some(classes) = declared.next() {
                     locations
+                        .first
                         .try_reserve(classes.len())
                         .map_err(InputError::Allocation)?;
                     for (class_def, hash) in classes {
-                        if let Some(packed) = Engine::pack_class_location(position, class_def) {
-                            locations.entry(hash).or_insert(packed);
+                        let packed = Engine::pack_class_location(position, class_def);
+                        if packed.is_none() || locations.first.contains_key(&hash) {
+                            locations
+                                .ambiguous
+                                .try_reserve(1)
+                                .map_err(InputError::Allocation)?;
+                            locations.ambiguous.insert(hash);
+                        }
+                        if let Some(packed) = packed {
+                            locations.first.entry(hash).or_insert(packed);
                         }
                     }
                 }
@@ -312,7 +321,25 @@ impl<'a> ImageSet<'a> {
 }
 
 /// Whole-input class index: descriptor hash to a packed image and class_def.
-pub(super) type ClassIndex = std::collections::HashMap<u64, u32>;
+#[derive(Default)]
+pub(super) struct ClassIndex {
+    pub first: std::collections::HashMap<u64, u32>,
+    ambiguous: std::collections::HashSet<u64>,
+}
+
+impl ClassIndex {
+    pub fn unique(&self, owner: &str) -> Result<diana_decomp::ClassKey, &'static str> {
+        let hash = Engine::class_descriptor_hash(owner);
+        if self.ambiguous.contains(&hash) {
+            return Err("ambiguous or unrepresentable class location");
+        }
+        let packed = *self.first.get(&hash).ok_or("owner outside indexed input")?;
+        Ok(diana_decomp::ClassKey {
+            dex: DexId(packed >> 24),
+            class_def: ClassDefId(packed & 0x00ff_ffff),
+        })
+    }
+}
 
 /// One root's logical headers and its per-logical-image candidates.
 struct ScannedRoot {

@@ -63,7 +63,7 @@ pub use substrate::ids::{
 pub use substrate::report::{Diagnostic, DiagnosticCause, ImageFact, ImageOrigin};
 pub use substrate::slots::{RegisterSlot, SlotWidth};
 
-pub use engine::jvm;
+pub use engine::{jvm, trace};
 
 // Engine facade over original facts and the recovery backend.
 pub use engine::{

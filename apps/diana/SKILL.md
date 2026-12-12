@@ -16,6 +16,8 @@ Start with the smallest query that answers the question.
 | Browse packages or find definitions | `tree` for packages, `classes` for class names, `methods` and `fields` for members |
 | Find a literal and its uses | `strings` to find the value, then `xref string` to find references |
 | Read code or follow its callees | `get-method` for one method, `get-class` for a class, `outline-method` or `outline-class` for structure and calls |
+| Trace possible APK or DEX return sources | `trace-return` with a method coordinate. Treat `input` under a boundary as call context only. |
+| Trace a DEX argument or receiver | `trace-argument INPUT CALLER --list`, then `--pc OFFSET` with `--argument N` or `--receiver`. Use `--conditions` for control evidence. |
 | Find callers or type relationships | `xref` with the relevant reference kind or relationship mode |
 | Inspect archive contents | `entries` for physical files, `manifest` for the manifest, `resources` for resource queries, `extract` for a selected file |
 | Prepare a Frida Java observation agent | `frida-hook --list` for APK/DEX candidates, then `frida-hook` with selected method coordinates |
@@ -34,7 +36,16 @@ use the coordinate returned by that lookup.
 ```sh
 diana methods sample.dex --class fixture.SyncBlock --filter add --exact
 diana get-method sample.dex 'e0:l0:c0:m2'
+diana trace-return sample.dex 'e0:l0:c0:m2' --call-depth 3 --format json
 ```
+
+For an APK or DEX, `trace-argument` also accepts `--callee` with a full
+owner, name and prototype instead of a PC. This selects all matching ordinary
+invokes, including void calls. Positions start at zero, exclude the receiver
+and count a long or double once. PCs count DEX code units in the chosen
+method. Use `--format html -o trace.html` to navigate the same evidence
+offline. Check `issues` and keep `boundary` input context separate from
+resolved data dependencies. Required control edges do not prove feasibility.
 
 On a standalone JVM class the same workflow can return a coordinate such as
 `j0:m1`.

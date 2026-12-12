@@ -17,6 +17,7 @@ use crate::{
 pub mod jvm;
 mod outline;
 mod request;
+pub mod trace;
 
 use request::{BackendInput, IndexedImage, MethodFacts};
 
@@ -159,16 +160,20 @@ fn decode_decoded_method(method: &MethodNode, ir: MethodIr) -> DexResult<CFG> {
         },
         method.access_flags.is_static(),
     );
+    Ok(method_cfg(context, ir))
+}
+
+fn method_cfg(context: crate::ir::MethodContext, ir: MethodIr) -> CFG {
     let registers = ir.registers();
     let incoming_words = ir.ins();
     let (instructions, handlers) = ir.into_code();
-    Ok(crate::ir::splitter::Splitter::new("method")
+    crate::ir::splitter::Splitter::new("method")
         .method(context)
         .instructions(instructions)
         .handlers(handlers)
         .registers(registers)
         .ins(incoming_words)
-        .build())
+        .build()
 }
 
 /// The class hierarchy facts the backend needs, built from the supplied classes.

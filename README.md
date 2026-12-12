@@ -43,11 +43,18 @@ Run `diana --help` for the command list or `diana <command> --help` for options.
 ```sh
 diana classes app.apk --filter MainActivity
 diana get-class app.apk 'e0:l0:c123'
+diana trace-return app.apk 'e0:l0:c123:m45' --call-depth 3
+diana trace-argument app.apk 'e0:l0:c123:m45' --list
+diana trace-argument app.apk 'e0:l0:c123:m45' --pc 0x10 --argument 0 --conditions --format html -o trace.html
 diana export app.apk -o apk-project
 diana diff old.apk new.apk
 ```
 
 Use the `at` value returned by `classes` to select an original class.
+Use a method coordinate from `methods` to [trace return values or call
+arguments](apps/diana/README.md#value-sources-in-apks-and-dex-files).
+Choose an invoke offset from `--list`. The standalone HTML report links
+each operand to its method, branch evidence and DEX location.
 APK analysis covers root DEX files. The same commands also accept standalone
 DEX files.
 

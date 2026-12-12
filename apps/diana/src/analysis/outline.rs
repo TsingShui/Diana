@@ -80,7 +80,7 @@ pub fn run(
     let selected = images.selection(&resolved);
     let engine = Engine::open_lazy(images.loaders().map_err(DecompileError::from)?)
         .with_method_jobs(jobs)
-        .with_class_locations(locations);
+        .with_class_locations(locations.first);
     let class = ClassKey {
         dex: selected.image.dex,
         class_def: selected.class_def,

@@ -18,6 +18,7 @@ mod output;
 mod resources;
 mod skill;
 mod table;
+mod trace;
 mod tree;
 mod xref;
 
@@ -37,6 +38,8 @@ const AFTER_HELP: &str = "Examples:
   diana strings app.apk --filter Authorization
   diana get-class app.apk 'e0:l0:c123'
   diana get-method app.apk 'e0:l0:c123:m45'
+  diana trace-return app.apk 'e0:l0:c123:m45' --call-depth 3
+  diana trace-argument app.apk 'e0:l0:c123:m45' --pc 0x10 --argument 0 --conditions
   diana frida-hook app.apk 'e0:l0:c123:m45' -o hook.js
   diana outline-class app.apk 'e0:l0:c123' --call-depth 2
   diana xref app.apk string Authorization
@@ -287,6 +290,10 @@ enum Command {
     OutlineClass(outline::ClassArgs),
     /// Show the call tree below one method
     OutlineMethod(outline::OutlineArgs),
+    /// Trace possible return value sources across DEX method calls
+    TraceReturn(trace::Args),
+    /// Trace an argument or receiver at DEX invoke sites in a caller
+    TraceArgument(trace::ArgumentArgs),
     /// Generate a passive Frida Java agent or list candidate methods
     FridaHook(frida::HookArgs),
     /// Export Java-like sources by package, archive resources and manifest files
@@ -430,6 +437,8 @@ pub fn run() -> std::process::ExitCode {
         Command::Tree(args) => tree::run(args),
         Command::OutlineClass(args) => outline::class(args),
         Command::OutlineMethod(args) => outline::method(args),
+        Command::TraceReturn(args) => trace::run(args),
+        Command::TraceArgument(args) => trace::argument(args),
         Command::FridaHook(args) => frida::run(args),
         Command::Entries {
             input,

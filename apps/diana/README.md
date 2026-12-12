@@ -20,6 +20,8 @@ get-method  Decompile one DEX or JVM method
 bytecode    Show the original instructions of one JVM method
 outline-class   Show class members and structured method outlines
 outline-method  Show one method outline, with optional call expansion
+trace-return    Trace possible return sources in an APK or DEX
+trace-argument  Trace an argument or receiver at one or more DEX invokes
 frida-hook  Generate a passive Frida Java agent or list candidate methods
 entries     List physical archive entries
 diff        Compare methods in two DEX or two JVM inputs
@@ -63,6 +65,7 @@ elsewhere in the archive. Code queries also accept standalone DEX files.
 | `get-class`, `get-method` | Recovered Java-like text for DEX and JVM inputs, or JSON schema 5 |
 | `bytecode` | JVM instructions, operands, byte offsets and exception table |
 | `outline-class`, `outline-method` | Declaration and call outlines. DEX JSON schema 2, JVM JSON schema 1. |
+| `trace-return`, `trace-argument` | DEX value sources as text, JSON schema 1 or standalone HTML |
 | `extract` | One output file |
 
 `classes` supports `--filter`, `--extends`, `--implements`, `--subinterface`
@@ -363,6 +366,113 @@ alongside the following top-level fields.
 
 Check `issues` and the exit status when consuming an outline. Local failures
 can return status 1 after delivering available results.
+
+## Value sources in APKs and DEX files
+
+### Return value sources
+
+`trace-return` follows the operands of each reachable return in an APK or
+standalone DEX. Use a coordinate from `methods` or a complete method reference.
+
+```sh
+diana trace-return app.apk 'e0:l0:c123:m45' --call-depth 2
+diana trace-return quality/fixtures/generics/nested-call-inference/classes.dex \
+  'Lfixture/NestedCalls;->routed(ZLjava/util/List;Ljava/util/List;)Ljava/util/List;' \
+  --format json -o trace.json
+```
+
+In the second example, `keepAfter` returns its second argument. Its first
+argument is evaluated but contributes no operand to the returned value.
+Following the second argument through `id` leads to `parameter[1]` of
+`routed`. Parameter numbers start at zero and exclude the receiver. A long
+or double occupies one parameter.
+
+### Call arguments and receivers
+
+Select the **caller** first. List the reachable invokes for their exact
+references, offsets, receiver presence and argument counts. Then select
+one argument or the receiver. The target can return void.
+
+```sh
+dex=quality/fixtures/branches/guard-prefix/classes.dex
+caller='LGuardPrefix;->evaluate(II)I'
+diana trace-argument "$dex" "$caller" --list
+diana trace-argument "$dex" "$caller" --pc 0xf --argument 1 --conditions
+diana trace-argument "$dex" "$caller" --callee 'LGuardPrefix;->mark(II)I' \
+  --argument 1 --conditions --format html -o trace.html
+```
+
+The call at `0xf` receives either the original second parameter or that
+word plus three. The result of the call at `0x1` controls the choice.
+The last command selects all three calls to the exact method. Use
+`--receiver` in place of `--argument N` for an instance call.
+
+`--pc` accepts a decimal number or hexadecimal with a `0x` prefix, in
+code units from the start of the selected method. A complete `--callee`
+reference includes the original owner and full prototype, even if source
+syntax uses a subclass receiver. For `invoke-custom` and
+`invoke-polymorphic`, select a PC. The call-site prototype determines
+the inputs. A custom bootstrap is labeled separately. The
+[multidex example](../../quality/fixtures/composite/argument-flow/)
+follows a void call's argument through a helper in a second DEX.
+
+### Reading a trace
+
+Each `method` node represents one invocation context. A `merge` lists
+possible incoming values. A `link` refers to a shared or loop-carried value
+in that context. A label such as `[#4 +0x10]` identifies the method node and
+DEX code-unit offset. Numeric literals show the IR integer or bit pattern.
+An `allocation` identifies the original creation point. Its
+`initialization` children show possible constructors and their argument
+sources. When selecting a constructor's own receiver, its arguments are
+still independent of that uninitialized identity. Field and array reads
+identify the read and its operands. The query does not search for heap
+writes or enumerate every effect.
+
+`--conditions` adds the operands of required control edges for returns,
+selected invokes, constructor choices and incoming merge values. An
+`incoming` child identifies the predecessor edge of one value. A
+`condition` may give a comparison, switch key, default or exception edge.
+The comparison is written for the selected exit. For example, the false
+edge of a greater-than test uses less-than-or-equal. Block IDs belong to
+one normalized method graph. A shared guard links to its first occurrence.
+These facts describe necessary edges on the control paths that reach the
+site. They do not establish feasibility, order independent paths or report
+every possible reason an exception could occur.
+
+Diana expands static and direct calls with a unique matching declaration
+on the named owner. The default call depth is 3, with a range of 0 through
+8. Zero keeps the trace within the selected method. A `boundary` explains
+where expansion stops, including dynamic dispatch, missing code, recursion,
+ambiguous owners and the 64-body budget. Children marked `input` provide
+call context only. The implementation may ignore these inputs.
+
+### Formats and limits
+
+`--format html -o trace.html` creates a self-contained, offline viewer.
+Use a browser with JavaScript enabled. Search by label, locator, node ID or
+offset and filter by type to keep matching nodes and their ancestors. Follow
+links or click a frame to inspect the original location. Use the browser's
+back button to retrace those jumps. Only indentation and the path preview
+are shortened for deep trees. The file embeds the full published JSON,
+including visible input strings and original identifiers.
+
+JSON schema 1 contains `command`, `schema_version`, `call_depth`, `nodes`
+and `issues`. Optional `conditions` and `list` are true when requested.
+An argument `selection` records either `pc` or `callee` and a zero-based
+`argument` or null for the receiver. Node IDs are array indexes starting with root 0. Each node
+carries `parent`, `frame`, `kind`, `text`, `pc` and `link`. The frame points
+to a method node with a reusable `at` coordinate. Following a formal parameter
+back to its caller can change the frame. A missing parent, PC or link is null.
+A checked `layout` reports `receiver` and `arguments` on sites and
+initializations. An `edge` records `from`, `to`, `kind` and a switch
+`case` where applicable.
+
+String previews mark truncation after 128 UTF-16 units. The trace stops
+at 4,096 nodes or a 1 MiB label budget. The optional condition walk
+allows 65,536 block and predecessor visits. A trace limit or local analysis
+failure publishes available evidence with issues and exits 1. Ordinary
+call boundaries can appear in successful results.
 
 ## Frida Java observation
 

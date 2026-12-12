@@ -35,6 +35,7 @@ pub mod resources;
 mod runner;
 pub mod selector;
 pub(crate) mod source_export;
+pub(crate) mod trace;
 pub mod tree;
 pub mod xref;
 

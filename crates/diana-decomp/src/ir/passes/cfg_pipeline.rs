@@ -20,6 +20,12 @@ pub struct CfgAnalysis {
     pub change: PassResult,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SsaTarget {
+    Registers,
+    Constructors,
+}
+
 #[derive(Debug)]
 pub enum CfgPipelineError {
     Cancelled(AnalysisCancelled),
@@ -154,18 +160,42 @@ impl<'a> CfgPipeline<'a> {
             ));
         }
 
+        self.analyze_to(cfg, observer, SsaTarget::Constructors)
+    }
+
+    /// Original call sites and their registers are observable to a DEX query.
+    /// Stop before folding <init> can remove the allocation or nest an invoke
+    /// inside another argument. This intermediate graph is not backend-ready.
+    pub(crate) fn analyze_registers(
+        &self,
+        cfg: &mut CFG,
+    ) -> Result<(CfgAnalysis, DominatorTree), CfgPipelineError> {
+        self.analyze_to(cfg, &crate::ir::NullAnalysisObserver, SsaTarget::Registers)
+    }
+
+    fn analyze_to(
+        &self,
+        cfg: &mut CFG,
+        observer: &dyn crate::ir::AnalysisObserver,
+        target: SsaTarget,
+    ) -> Result<(CfgAnalysis, DominatorTree), CfgPipelineError> {
         cfg.capture_exception_coverage();
 
         let mut context = StageContext::new(cfg, observer);
         context.validate("input")?;
         let mut changed = NormalizationStage::default().run(&mut context)?;
         let mut facts = SsaPassFacts::default();
-        changed |= SsaStage::new(self.hierarchy, self.constructor_keeps_operands)
-            .run(&mut context, &mut facts)?;
+        changed |= SsaStage::new(self.hierarchy, self.constructor_keeps_operands).run(
+            &mut context,
+            &mut facts,
+            target,
+        )?;
 
         context.validate("ssa")?;
         context.cfg.identify_instructions();
-        context.cfg.mark_analysis_prepared();
+        if target == SsaTarget::Constructors {
+            context.cfg.mark_analysis_prepared();
+        }
         let (mut values, tree) = facts.finish(context.cfg)?;
         values.refresh_phi_identities(context.cfg);
         Ok((
@@ -283,6 +313,7 @@ impl SsaStage<'_> {
         &mut self,
         context: &mut StageContext<'_>,
         facts: &mut SsaPassFacts,
+        target: SsaTarget,
     ) -> Result<bool, CfgPipelineError> {
         let mut changed = context.pass_with(Self::NAME, self.construct.name(), |cfg| {
             // Phi placement and renaming only change instructions. The same
@@ -294,6 +325,9 @@ impl SsaStage<'_> {
         changed |= context.pass_with(Self::NAME, self.simplify.name(), |cfg| {
             self.simplify.run_reusing(cfg, facts)
         })?;
+        if target == SsaTarget::Registers {
+            return Ok(changed);
+        }
         let constructors_changed =
             context.pass_with(Self::NAME, self.constructors.name(), |cfg| {
                 self.constructors.run_reusing(cfg, facts)

@@ -114,13 +114,43 @@ fn allocation(error: std::collections::TryReserveError) -> Failure {
     }
 }
 fn write_text(writer: &mut dyn Write, document: &Document) -> Result<(), Failure> {
+    write_tree(
+        writer,
+        &document.nodes,
+        document.root,
+        |node| node.parent,
+        |writer, id, node| {
+            write!(writer, "{}", node.text).map_err(Failure::output)?;
+            if node.kind == "class" || node.kind == "method" || node.kind == "call" {
+                write!(writer, " #{id}").map_err(Failure::output)?;
+            }
+            if let Some(at) = &node.at {
+                write!(writer, " [{at}]").map_err(Failure::output)?;
+            }
+            Ok(())
+        },
+    )?;
+    for issue in &document.issues {
+        writeln!(writer, "! {}", issue.detail).map_err(Failure::output)?;
+    }
+    Ok(())
+}
+
+/// Present a flat parent-indexed arena without recursing on input depth.
+pub(super) fn write_tree<T>(
+    writer: &mut dyn Write,
+    nodes: &[T],
+    root: usize,
+    parent_of: impl Fn(&T) -> Option<usize>,
+    line: impl Fn(&mut dyn Write, usize, &T) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     let mut children: Vec<Vec<usize>> = Vec::new();
     children
-        .try_reserve_exact(document.nodes.len())
+        .try_reserve_exact(nodes.len())
         .map_err(allocation)?;
-    children.resize_with(document.nodes.len(), Vec::new);
-    for (id, node) in document.nodes.iter().enumerate() {
-        if let Some(parent) = node.parent {
+    children.resize_with(nodes.len(), Vec::new);
+    for (id, node) in nodes.iter().enumerate() {
+        if let Some(parent) = parent_of(node) {
             let children = children.get_mut(parent).ok_or_else(|| Failure {
                 code: 1,
                 message: "outline parent is unavailable".to_owned(),
@@ -131,10 +161,9 @@ fn write_text(writer: &mut dyn Write, document: &Document) -> Result<(), Failure
     }
     let mut work = Vec::new();
     work.try_reserve(1).map_err(allocation)?;
-    work.push((document.root, 0usize, true));
+    work.push((root, 0usize, true));
     let mut continuation = Vec::new();
     while let Some((id, depth, last)) = work.pop() {
-        let node = &document.nodes[id];
         if depth > 0 {
             for &more in continuation.iter().take(depth - 1) {
                 writer
@@ -153,13 +182,7 @@ fn write_text(writer: &mut dyn Write, document: &Document) -> Result<(), Failure
                 })
                 .map_err(Failure::output)?;
         }
-        write!(writer, "{}", node.text).map_err(Failure::output)?;
-        if node.kind == "class" || node.kind == "method" || node.kind == "call" {
-            write!(writer, " #{id}").map_err(Failure::output)?;
-        }
-        if let Some(at) = &node.at {
-            write!(writer, " [{at}]").map_err(Failure::output)?;
-        }
+        line(writer, id, &nodes[id])?;
         writer.write_all(b"\n").map_err(Failure::output)?;
         continuation.truncate(depth.saturating_sub(1));
         if depth > 0 {
@@ -174,9 +197,6 @@ fn write_text(writer: &mut dyn Write, document: &Document) -> Result<(), Failure
         for (index, &child) in children[id].iter().enumerate().rev() {
             work.push((child, next_depth, index + 1 == children[id].len()));
         }
-    }
-    for issue in &document.issues {
-        writeln!(writer, "! {}", issue.detail).map_err(Failure::output)?;
     }
     Ok(())
 }
