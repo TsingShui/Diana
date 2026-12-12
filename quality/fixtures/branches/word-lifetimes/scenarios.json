@@ -1,0 +1,46 @@
+{
+  "entries": [
+    {"id": "add", "arguments": ["entries", "4", "3", "0"], "expected": ["30", "8:3/"]},
+    {"id": "first-fault", "arguments": ["entries", "0", "1", "256"], "expected": ["same-fault", "8:1/"]},
+    {"id": "skip", "arguments": ["entries", "1", "-3", "256"], "expected": ["2", ""]},
+    {"id": "default", "arguments": ["entries", "2", "7", "0"], "expected": ["6", ""]},
+    {"id": "wrap", "arguments": ["entries", "2147483647", "-5", "0"], "expected": ["0", ""]}
+  ],
+  "carried": [
+    {"id": "zero", "arguments": ["carried", "0", "0", "0"], "expected": ["2583", "5:0/6:5/5:21/6:68/5:231/6:698/"]},
+    {"id": "negative", "arguments": ["carried", "-1", "1", "0"], "expected": ["1471", "5:-1/6:2/5:11/6:38/5:131/6:398/"]},
+    {"id": "wrap", "arguments": ["carried", "2147483647", "1", "0"], "expected": ["-2147482177", "5:2147483647/6:-2147483646/5:11/6:38/5:131/6:398/"]},
+    {"id": "inner-fault", "arguments": ["carried", "0", "1", "32"], "expected": ["same-fault", "5:0/"]},
+    {"id": "outer-fault", "arguments": ["carried", "0", "1", "64"], "expected": ["same-fault", "5:0/6:5/"]}
+  ],
+  "swap": [
+    {"id": "swap", "arguments": ["swap", "0", "0", "0"], "expected": ["31", "5:1/3:8/4:0/"]},
+    {"id": "nested", "arguments": ["swap", "1", "-1", "0"], "expected": ["115", "7:1/8:10/3:-1/4:37/"]},
+    {"id": "default", "arguments": ["swap", "2", "7", "0"], "expected": ["4", "3:7/4:-8/"]},
+    {"id": "skipped", "arguments": ["swap", "0", "5", "128"], "expected": ["61", "5:1/3:13/4:5/"]},
+    {"id": "inner-fault", "arguments": ["swap", "1", "3", "128"], "expected": ["same-fault", "7:1/"]},
+    {"id": "right-fault", "arguments": ["swap", "4", "-1", "16"], "expected": ["same-fault", "5:1/3:7/4:-1/"]}
+  ],
+  "words": [
+    {"id": "below", "arguments": ["words", "1", "4", "0"], "expected": ["-4", ""]},
+    {"id": "boundary", "arguments": ["words", "3", "3", "0"], "expected": ["0", ""]},
+    {"id": "above", "arguments": ["words", "9", "-1", "0"], "expected": ["10", ""]},
+    {"id": "wrap", "arguments": ["words", "2147483647", "-1", "0"], "expected": ["-2147483648", ""]}
+  ],
+  "implied": [
+    {"id": "first", "arguments": ["implied", "1", "0", "0"], "expected": ["7", "7:0/4:1/"]},
+    {"id": "less", "arguments": ["implied", "7", "-4", "0"], "expected": ["25", "7:-4/4:7/"]},
+    {"id": "equal", "arguments": ["implied", "1", "1", "512"], "expected": ["40", "8:3/10:1/4:12/"]},
+    {"id": "distinct", "arguments": ["implied", "2", "1", "256"], "expected": ["49", "10:1/4:15/"]},
+    {"id": "default", "arguments": ["implied", "1", "2", "0"], "expected": ["52", "13:1/4:16/"]},
+    {"id": "guard-fault", "arguments": ["implied", "1", "1", "256"], "expected": ["same-fault", "8:3/"]},
+    {"id": "arm-fault", "arguments": ["implied", "1", "1", "1024"], "expected": ["same-fault", "8:3/10:1/"]}
+  ],
+  "oneTest": [
+    {"id": "unequal", "arguments": ["oneTest", "0", "0", "0"], "expected": ["7", "7:-1/8:0/10:0/11:0/4:1/"]},
+    {"id": "equal", "arguments": ["oneTest", "-1431655766", "1", "0"], "expected": ["7", "7:-1/8:-1431655766/9:3/11:1/4:1/"]},
+    {"id": "skip", "arguments": ["oneTest", "0", "5", "512"], "expected": ["7", "7:-1/8:0/10:0/11:5/4:1/"]},
+    {"id": "fault", "arguments": ["oneTest", "0", "1", "128"], "expected": ["same-fault", "7:-1/"]},
+    {"id": "later-fault", "arguments": ["oneTest", "2", "4", "1024"], "expected": ["same-fault", "7:-1/8:2/10:0/"]}
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "dex-word-lifetimes",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "WordLifetimes.java",
+    "WordLifetimes.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LWordLifetimes;->entries(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LWordLifetimes;->carried(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m5",
+      "member": "LWordLifetimes;->swap(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m6",
+      "member": "LWordLifetimes;->words(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LWordLifetimes;->implied(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LWordLifetimes;->oneTest(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

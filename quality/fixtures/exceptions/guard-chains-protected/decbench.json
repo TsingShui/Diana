@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-guard-chains-protected",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "GuardChainsProtected.java",
+    "GuardChainsProtected.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LGuardChainsProtected;->compose(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LGuardChainsProtected;->reversed(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LGuardChainsProtected;->alternative(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

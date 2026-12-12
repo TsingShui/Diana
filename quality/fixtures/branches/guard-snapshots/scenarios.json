@@ -1,0 +1,32 @@
+{
+  "route": [
+    {"id": "left", "arguments": ["route", "26", "7", "0"], "expected": ["26", "9:3/2:8/"]},
+    {"id": "same", "arguments": ["route", "20", "2", "0"], "expected": ["22", "9:3/3:1/4:6/"]},
+    {"id": "right", "arguments": ["route", "0", "0", "0"], "expected": ["22", "9:3/3:1/4:6/"]},
+    {"id": "first", "arguments": ["route", "0", "0", "512"], "expected": ["same-fault", "9:3/"]},
+    {"id": "second", "arguments": ["route", "0", "0", "8"], "expected": ["same-fault", "9:3/3:1/"]},
+    {"id": "last", "arguments": ["route", "0", "0", "16"], "expected": ["same-fault", "9:3/3:1/4:6/"]},
+    {"id": "short", "arguments": ["route", "40", "2", "4"], "expected": ["same-fault", "9:3/2:22/"]},
+    {"id": "wrap", "arguments": ["route", "-2147483648", "0", "0"], "expected": ["2147483596", "9:3/2:2147483630/"]}
+  ],
+  "join": [
+    {"id": "left", "arguments": ["join", "23", "1", "0"], "expected": ["17", "7:23/8:76/9:3/2:5/"]},
+    {"id": "right", "arguments": ["join", "0", "0", "0"], "expected": ["22", "7:0/8:7/9:3/3:1/4:6/"]},
+    {"id": "equal", "arguments": ["join", "9", "0", "0"], "expected": ["22", "7:9/8:34/9:3/3:1/4:6/"]},
+    {"id": "initial", "arguments": ["join", "0", "3", "128"], "expected": ["same-fault", "7:0/"]},
+    {"id": "outer", "arguments": ["join", "4", "1", "256"], "expected": ["same-fault", "7:4/8:19/"]},
+    {"id": "after", "arguments": ["join", "0", "4", "512"], "expected": ["same-fault", "7:0/8:7/9:3/"]},
+    {"id": "branch", "arguments": ["join", "0", "1", "8"], "expected": ["same-fault", "7:0/8:7/9:3/3:1/"]},
+    {"id": "last", "arguments": ["join", "0", "1", "16"], "expected": ["same-fault", "7:0/8:7/9:3/3:1/4:6/"]}
+  ],
+  "prefix": [
+    {"id": "active", "arguments": ["prefix", "0", "0", "0"], "expected": ["-155", "1:0/8:0/9:0/11:3/12:3/8:0/9:9/11:3/12:3/8:0/9:45/11:3/12:3/"]},
+    {"id": "skip", "arguments": ["prefix", "4", "2", "0"], "expected": ["-51", "1:2/8:4/8:4/8:4/"]},
+    {"id": "left-false", "arguments": ["prefix", "20", "20", "0"], "expected": ["-767", "1:20/8:20/9:20/11:3/12:3/8:20/9:81/11:3/12:3/8:20/9:173/11:3/12:3/"]},
+    {"id": "exit", "arguments": ["prefix", "-5", "-1", "0"], "expected": ["6", "1:-1/8:-5/9:-1/"]},
+    {"id": "before", "arguments": ["prefix", "2", "4", "512"], "expected": ["same-fault", "1:4/8:2/9:4/"]},
+    {"id": "prefix", "arguments": ["prefix", "0", "0", "2048"], "expected": ["same-fault", "1:0/8:0/9:0/11:3/"]},
+    {"id": "suffix", "arguments": ["prefix", "0", "0", "4096"], "expected": ["same-fault", "1:0/8:0/9:0/11:3/12:3/"]},
+    {"id": "wrap", "arguments": ["prefix", "2147483647", "-3", "0"], "expected": ["31", "1:-3/8:2147483647/8:2147483647/8:2147483647/"]}
+  ]
+}

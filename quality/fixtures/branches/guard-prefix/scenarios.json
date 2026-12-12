@@ -1,0 +1,12 @@
+{
+  "evaluate": [
+    {"id": "keep", "arguments": ["1", "3", "0"], "expected": ["17", "1:1/2:1/3:3/"]},
+    {"id": "equal", "arguments": ["1", "4", "0"], "expected": ["29", "1:1/2:1/3:7/"]},
+    {"id": "adjust", "arguments": ["-1", "2", "0"], "expected": ["17", "1:-1/2:-1/3:5/"]},
+    {"id": "overflows", "arguments": ["0", "2147483647", "0"], "expected": ["-2147483637", "1:0/2:0/3:-2147483646/"]},
+    {"id": "guard-fault", "arguments": ["1", "4", "2"], "expected": ["same-fault", "1:1/"]},
+    {"id": "left-fault", "arguments": ["1", "4", "4"], "expected": ["same-fault", "1:1/2:1/"]},
+    {"id": "right-fault", "arguments": ["1", "4", "8"], "expected": ["same-fault", "1:1/2:1/3:7/"]},
+    {"id": "guard-before-left", "arguments": ["1", "4", "6"], "expected": ["same-fault", "1:1/"]}
+  ]
+}

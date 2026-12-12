@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::analysis::{SemanticFlowGraph, SemanticFlowPoint};
 use crate::ir::{
-    BlockId, InsnArg, InsnNode, InsnType, InstructionTree, InstructionVisitor, RegisterArg, CFG,
+    BlockId, InsnArg, InsnNode, InsnType, InstructionId, InstructionTree, InstructionVisitor,
+    RegisterArg, CFG,
 };
 use crate::ir::{
     SemanticExpression, SemanticNode, SemanticPredicate, SemanticSiteId, SemanticStatement,
@@ -274,6 +275,7 @@ impl SsaLiveness {
     }
 }
 
+type ExceptionalWrites = BTreeMap<InstructionId, Vec<(SsaVar, Option<SsaVar>)>>;
 type Edges = foldhash::HashMap<SsaVar, foldhash::HashSet<SsaVar>>;
 type Groups = foldhash::HashMap<SsaVar, SsaVar>;
 
@@ -303,15 +305,16 @@ impl InterferenceGraph {
     }
 
     pub(super) fn build(
-        cfg: &CFG,
+        self,
         semantic: &SemanticNode,
         liveness: &SsaLiveness,
         retained: &BTreeSet<SsaVar>,
         required_phis: &BTreeSet<SsaVar>,
-        groups: Option<Groups>,
+        copies: &CopyLiveness<'_>,
         flow: impl FnOnce() -> std::sync::Arc<SemanticFlowGraph>,
     ) -> Result<Self, SourceVariableError> {
-        let mut graph = Self::for_groups(groups);
+        let cfg = copies.cfg;
+        let mut graph = self;
         let needs_interference = graph.has_candidates();
         if needs_interference {
             if let Ok(Some(facts)) = liveness.block(cfg.entry) {
@@ -370,23 +373,17 @@ impl InterferenceGraph {
                 return Err(SourceVariableError::LivenessMismatch(block));
             }
         }
-        let semantic_liveness = SemanticLiveness::analyze(semantic, retained, &mut graph, flow)?;
-        semantic_liveness.add_recovered_phi_interference(cfg, required_phis, &mut graph);
-        if needs_interference && !required_phis.is_empty() {
-            let phi_results = cfg
-                .blocks
-                .values()
-                .flat_map(|block| &block.insns)
-                .filter(|instruction| instruction.insn_type == InsnType::Phi)
-                .filter_map(|instruction| instruction.result.as_ref().and_then(SsaVar::from_reg))
-                .filter(|value| required_phis.contains(value))
-                .collect::<BTreeSet<_>>();
-            let materialized = semantic_liveness
+        let semantic_liveness =
+            SemanticLiveness::analyze(semantic, retained, copies, &mut graph, flow)?;
+        semantic_liveness.add_recovered_phi_interference(copies, required_phis, &mut graph);
+        if needs_interference {
+            let mut materialized = semantic_liveness
                 .sites
                 .values()
                 .flat_map(|site| site.definitions.iter().copied())
-                .chain(phi_results)
+                .chain(copies.inputs.iter().copied())
                 .collect();
+            graph.protect_recovered_operands(copies, required_phis, &mut materialized);
             // A copied return can expose two original versions of a
             // register in one evaluation after value recovery.
             JointReturnReads {
@@ -398,13 +395,129 @@ impl InterferenceGraph {
         Ok(graph)
     }
 
+    /// Acyclic Phi allocation may share storage across mutually exclusive
+    /// arms. That exception cannot extend to a concrete write that overwrites
+    /// an input still needed by a recovered move, merge, or replayed guard.
+    fn protect_recovered_operands(
+        &mut self,
+        copies: &CopyLiveness<'_>,
+        required: &BTreeSet<SsaVar>,
+        materialized: &mut BTreeSet<SsaVar>,
+    ) {
+        let mut forwards = BTreeMap::<SsaVar, Vec<SsaVar>>::new();
+        let mut pending = Vec::new();
+        for (block, insn) in copies
+            .cfg
+            .blocks
+            .values()
+            .flat_map(|block| block.insns.iter().map(move |insn| (block.id, insn)))
+        {
+            if !matches!(insn.insn_type, InsnType::Phi | InsnType::Move) {
+                continue;
+            }
+            let Some(dest) = insn.result.as_ref().and_then(SsaVar::from_reg) else {
+                continue;
+            };
+            let incoming = insn.insn_type == InsnType::Phi && required.contains(&dest);
+            if incoming {
+                materialized.insert(dest);
+            }
+            if copies.explicit(dest) {
+                // Folding the computation into a move can turn a physical
+                // register swap into two ordered, dependent assignments.
+                // A Phi at a later join is not yet live at this move.
+                self.require_distinct(dest, |other| {
+                    copies.explicit(other)
+                        || (dest.reg_num == other.reg_num
+                            && required.contains(&other)
+                            && (insn.insn_type == InsnType::Phi
+                                || (copies.defined_on_entry)(other, block)))
+                });
+            } else if incoming {
+                // An edge copy follows the arm's definition. It must not
+                // overwrite an input still used by an inlined expression or
+                // an old value read by a repeated comparison.
+                let normal = insn
+                    .payload
+                    .phi_edges
+                    .iter()
+                    .all(|(_, kind)| !kind.is_exception());
+                let mut constant_arm = None;
+                for input in insn
+                    .args
+                    .iter()
+                    .filter_map(InsnArg::as_register)
+                    .filter_map(SsaVar::from_reg)
+                {
+                    // One edge can forward the guard itself while another
+                    // supplies a constant. That implicit assignment has no
+                    // statement at which ordinary liveness could see it.
+                    if normal
+                        && input != dest
+                        && copies.replayed.contains(&input)
+                        && *constant_arm
+                            .get_or_insert_with(|| insn.args.iter().any(copies.constant_input))
+                    {
+                        self.add(dest, input);
+                        pending.push((dest, input));
+                    }
+                    if !copies.explicit(input) {
+                        if normal && input.reg_num == dest.reg_num && required.contains(&input) {
+                            forwards.entry(input).or_default().push(dest);
+                        }
+                        continue;
+                    }
+                    for &live in self.semantic_edges.get(&input).into_iter().flatten() {
+                        if live != dest
+                            && live.reg_num == dest.reg_num
+                            && (copies.inputs.binary_search(&live).is_ok()
+                                || copies.replayed.contains(&live))
+                        {
+                            Self::insert_pair(&mut self.hard_edges, dest, live);
+                            pending.push((dest, live));
+                        }
+                    }
+                }
+            }
+        }
+        // Fallthrough can feed successive merges without another physical
+        // write. A later copy of the same updated value cannot take back the
+        // slot of an input or replayed test while it still needs the old value.
+        let mut seen = BTreeSet::new();
+        while let Some((value, input)) = pending.pop() {
+            if !seen.insert((value, input)) {
+                continue;
+            }
+            for &next in forwards.get(&value).into_iter().flatten() {
+                if next == input {
+                    continue;
+                }
+                self.add(next, input);
+                pending.push((next, input));
+            }
+        }
+        for &guard in &copies.replayed {
+            self.require_distinct(guard, |other| materialized.contains(&other));
+        }
+    }
+
+    fn require_distinct(&mut self, value: SsaVar, needs_storage: impl Fn(SsaVar) -> bool) {
+        for &other in self.semantic_edges.get(&value).into_iter().flatten() {
+            if needs_storage(other) {
+                Self::insert_pair(&mut self.hard_edges, value, other);
+            }
+        }
+    }
+
     pub(super) fn add_exceptional_edge_interference(
         &mut self,
         cfg: &CFG,
         liveness: &SsaLiveness,
         retained: &BTreeSet<SsaVar>,
         arguments: &ContractedEdgeArguments<'_>,
-    ) -> Result<(), SourceVariableError> {
+        regions: &crate::ir::RegionGraph,
+    ) -> Result<ExceptionalWrites, SourceVariableError> {
+        let mut writes = ExceptionalWrites::new();
         for (&successor, block) in &cfg.blocks {
             for phi in block
                 .insns
@@ -428,15 +541,28 @@ impl InterferenceGraph {
                         .explicit()
                         .and_then(InsnArg::as_register)
                         .and_then(SsaVar::from_reg);
-                    for live in liveness.normal_continuation_live(cfg, argument.predecessor)? {
-                        if live != destination && Some(live) != source {
-                            self.add(destination, live);
+                    for predecessor in argument.copy_predecessors(cfg, regions) {
+                        let mut live_values =
+                            liveness.normal_continuation_live(cfg, predecessor)?;
+                        if let Some(thrower) = cfg.block(predecessor).and_then(|b| b.terminator()) {
+                            live_values.extend(InstructionUses::collect(thrower));
+                            if thrower.id.is_valid() {
+                                writes
+                                    .entry(thrower.id)
+                                    .or_default()
+                                    .push((destination, source));
+                            }
+                        }
+                        for live in live_values {
+                            if live != destination && Some(live) != source {
+                                self.add(destination, live);
+                            }
                         }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(writes)
     }
 
     fn same_group(groups: Option<&Groups>, left: SsaVar, right: SsaVar) -> bool {
@@ -532,16 +658,13 @@ impl SemanticVisitor for JointReturnReads<'_> {
                     }
                 }
                 SemanticExpression::Literal(_) => {}
-                SemanticExpression::Operation(operation)
-                    if matches!(
-                        operation.insn_type,
-                        InsnType::Arith | InsnType::Const | InsnType::Move
-                    ) && operation.compound_target().is_none()
-                        && operation.direct_effects().is_pure() =>
-                {
+                SemanticExpression::Operation(operation) => {
                     operands.extend(operation.operands().iter());
+                    operands.extend(operation.compound_target());
                 }
-                _ => return,
+                // Keep the unconditional siblings. The alternatives of a
+                // select need not coexist and can share storage.
+                SemanticExpression::Select { .. } => {}
             }
         }
         for versions in reads.values() {
@@ -556,9 +679,97 @@ impl SemanticVisitor for JointReturnReads<'_> {
 
 #[derive(Default)]
 struct SemanticSiteFacts {
+    loop_header: Option<BlockId>,
+    at_loop_entry: bool,
+    throwers: smallvec::SmallVec<[InstructionId; 1]>,
     uses: BTreeSet<SsaVar>,
     definitions: BTreeSet<SsaVar>,
     blocks: BTreeSet<BlockId>,
+}
+
+/// Reads introduced by recovery can outlive their physical register
+/// ranges. Edge writes remain implicit until Phi lowering. A dominating
+/// join can already hold a value when another selection starts.
+pub(super) struct CopyLiveness<'a> {
+    pub(super) cfg: &'a CFG,
+    pub(super) statements: &'a BTreeSet<SsaVar>,
+    pub(super) inputs: &'a [SsaVar],
+    pub(super) constant_input: &'a dyn Fn(&InsnArg) -> bool,
+    pub(super) defined_on_entry: &'a dyn Fn(SsaVar, BlockId) -> bool,
+    pub(super) replayed: BTreeSet<SsaVar>,
+    pub(super) exceptional: ExceptionalWrites,
+}
+
+impl<'a> CopyLiveness<'a> {
+    fn explicit(&self, value: SsaVar) -> bool {
+        self.statements.contains(&value) || self.inputs.binary_search(&value).is_ok()
+    }
+
+    #[cfg(test)]
+    fn empty(cfg: &'a CFG) -> Self {
+        static EMPTY: BTreeSet<SsaVar> = BTreeSet::new();
+        Self {
+            cfg,
+            statements: &EMPTY,
+            inputs: &[],
+            constant_input: &|_| false,
+            defined_on_entry: &|_, _| false,
+            replayed: BTreeSet::new(),
+            exceptional: BTreeMap::new(),
+        }
+    }
+}
+
+impl SemanticSiteFacts {
+    // A loop-carried value is defined again on every entry, even though
+    // its copies have not yet been inserted in the semantic tree. A use
+    // next time around does not keep the old value live past a write.
+    fn starts_iteration(&self, value: SsaVar, copies: &CopyLiveness<'_>) -> bool {
+        self.at_loop_entry
+            && !copies.explicit(value)
+            && self
+                .loop_header
+                .and_then(|id| copies.cfg.block(id))
+                .is_some_and(|block| {
+                    block
+                        .insns
+                        .iter()
+                        .take_while(|i| i.insn_type == InsnType::Phi)
+                        .any(|i| i.result.as_ref().and_then(SsaVar::from_reg) == Some(value))
+                })
+    }
+
+    // Exceptional Phi copies are placed before a potentially throwing
+    // expression, so its operands and all values still live before that
+    // occurrence must survive those writes, including recovered predicates
+    // that do not occur at this location in the original CFG.
+    fn protect_live(&self, live: SsaVar, copies: &CopyLiveness<'_>, graph: &mut InterferenceGraph) {
+        if !copies.explicit(live) {
+            return;
+        }
+        // A carried Phi writes on each backedge, even if no statement
+        // in the loop explicitly writes the original input register.
+        if let Some(block) = self.loop_header.and_then(|header| copies.cfg.block(header)) {
+            for phi in block
+                .insns
+                .iter()
+                .take_while(|i| i.insn_type == InsnType::Phi)
+            {
+                if let Some(result) = phi.result.as_ref().and_then(SsaVar::from_reg) {
+                    if live.reg_num == result.reg_num && live != result {
+                        graph.add(live, result);
+                    }
+                }
+            }
+        }
+        for thrower in &self.throwers {
+            for &(dest, source) in copies.exceptional.get(thrower).into_iter().flatten() {
+                if live != dest && Some(live) != source {
+                    graph.add(dest, live);
+                }
+            }
+        }
+    }
 }
 
 struct SemanticLiveness {
@@ -566,7 +777,7 @@ struct SemanticLiveness {
 }
 
 enum SemanticPointDefinitions<'a> {
-    Before(&'a BTreeSet<SsaVar>),
+    Before(&'a SemanticSiteFacts),
     After(&'a BTreeSet<SsaVar>),
     None,
 }
@@ -575,6 +786,7 @@ impl SemanticLiveness {
     fn analyze(
         root: &SemanticNode,
         retained: &BTreeSet<SsaVar>,
+        copies: &CopyLiveness<'_>,
         interference: &mut InterferenceGraph,
         flow: impl FnOnce() -> std::sync::Arc<SemanticFlowGraph>,
     ) -> Result<Self, SourceVariableError> {
@@ -623,6 +835,11 @@ impl SemanticLiveness {
                                 .copied()
                                 .filter(|&value| interference.participates(value)),
                         );
+                        if facts.loop_header.is_some() || !facts.throwers.is_empty() {
+                            for &value in &live {
+                                facts.protect_live(value, copies, interference);
+                            }
+                        }
                     }
                     SemanticFlowPoint::After(site) => {
                         if let Some(facts) = sites.get(&site) {
@@ -658,7 +875,7 @@ impl SemanticLiveness {
                             uses.entry(value).or_default().push(index);
                         }
                     }
-                    SemanticPointDefinitions::Before(&facts.definitions)
+                    SemanticPointDefinitions::Before(facts)
                 }
                 SemanticFlowPoint::After(site) => sites
                     .get(&site)
@@ -680,6 +897,14 @@ impl SemanticLiveness {
                 pending.push(index);
             }
             while let Some(index) = pending.pop() {
+                if let SemanticPointDefinitions::Before(facts) = definitions[index] {
+                    if facts.loop_header.is_some() || !facts.throwers.is_empty() {
+                        facts.protect_live(value, copies, interference);
+                    }
+                    if facts.starts_iteration(value, copies) {
+                        continue;
+                    }
+                }
                 if let SemanticPointDefinitions::After(defs) = definitions[index] {
                     for &definition in defs {
                         if definition != value {
@@ -692,7 +917,7 @@ impl SemanticLiveness {
                         continue;
                     }
                     visited[predecessor] = stamp;
-                    if !matches!(definitions[predecessor], SemanticPointDefinitions::Before(kills) if kills.contains(&value))
+                    if !matches!(definitions[predecessor], SemanticPointDefinitions::Before(facts) if facts.definitions.contains(&value))
                     {
                         pending.push(predecessor);
                     }
@@ -704,25 +929,40 @@ impl SemanticLiveness {
 
     fn add_recovered_phi_interference(
         &self,
-        cfg: &CFG,
+        copies: &CopyLiveness<'_>,
         required_phis: &BTreeSet<SsaVar>,
         graph: &mut InterferenceGraph,
     ) {
         if required_phis.is_empty() || !graph.has_candidates() {
             return;
         }
-        let mut uses_by_block = BTreeMap::<BlockId, BTreeSet<SsaVar>>::new();
+        #[derive(Default)]
+        struct RecoveredBlock {
+            uses: BTreeSet<SsaVar>,
+            captures: BTreeSet<(SsaVar, Option<SsaVar>)>,
+        }
+        let mut blocks = BTreeMap::<BlockId, RecoveredBlock>::new();
         for facts in self.sites.values() {
-            for block in &facts.blocks {
-                uses_by_block
-                    .entry(*block)
-                    .or_default()
-                    .extend(facts.uses.iter().copied());
+            for &block in &facts.blocks {
+                let recovered = blocks.entry(block).or_default();
+                recovered.uses.extend(facts.uses.iter().copied());
+                if !facts.throwers.is_empty()
+                    && facts
+                        .definitions
+                        .iter()
+                        .any(|&value| (copies.defined_on_entry)(value, block))
+                {
+                    for thrower in &facts.throwers {
+                        if let Some(writes) = copies.exceptional.get(thrower) {
+                            recovered.captures.extend(writes.iter().copied());
+                        }
+                    }
+                }
             }
         }
 
-        for (block, uses) in uses_by_block {
-            let Some(body) = cfg.block(block) else {
+        for (block, RecoveredBlock { uses, captures }) in blocks {
+            let Some(body) = copies.cfg.block(block) else {
                 continue;
             };
             for phi in body
@@ -735,6 +975,15 @@ impl SemanticLiveness {
                 };
                 if !required_phis.contains(&result) || !graph.participates(result) {
                     continue;
+                }
+                // An invoke moved into one arm of a selection captures
+                // its catch inputs before the whole selection. Other
+                // joins here already hold their incoming values, even
+                // when they feed only a later Phi.
+                for &(dest, source) in &captures {
+                    if result != dest && Some(result) != source {
+                        graph.add(dest, result);
+                    }
                 }
                 let inputs = phi
                     .args
@@ -802,8 +1051,33 @@ impl<'a> SemanticSiteCollector<'a> {
                     pending.push(then_node);
                     pending.extend(else_node.as_deref());
                 }
-                SemanticNode::Loop { test, body, .. } => {
+                SemanticNode::Loop {
+                    test,
+                    body,
+                    header,
+                    kind,
+                    ..
+                } => {
                     self.record_predicate(test.condition.site, &test.condition)?;
+                    let entry = if *kind == crate::ir::SemanticLoopKind::PreTested {
+                        match test.setup.as_ref() {
+                            SemanticNode::Empty => test.condition.site,
+                            SemanticNode::BasicBlock(block) => block
+                                .statements
+                                .first()
+                                .map_or(test.condition.site, |statement| statement.site),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let (SiteRecords::Facts(sites), Some(site)) =
+                        (&mut self.sites, entry.or(test.condition.site))
+                    {
+                        let facts = sites.entry(site).or_default();
+                        facts.loop_header = *header;
+                        facts.at_loop_entry = entry.is_some();
+                    }
                     pending.push(&test.setup);
                     pending.push(body);
                 }
@@ -892,11 +1166,7 @@ impl<'a> SemanticSiteCollector<'a> {
         if let Some(result) = statement.result().and_then(SsaVar::from_reg) {
             facts.definitions.insert(result);
         }
-        RetainedReads {
-            retained,
-            uses: &mut facts.uses,
-        }
-        .visit_statement(statement);
+        RetainedReads { retained, facts }.visit_statement(statement);
         Ok(())
     }
 
@@ -928,7 +1198,7 @@ impl<'a> SemanticSiteCollector<'a> {
         let retained = self.retained;
         Some(RetainedReads {
             retained,
-            uses: &mut self.site(site)?.uses,
+            facts: self.site(site)?,
         })
     }
 
@@ -945,14 +1215,20 @@ impl<'a> SemanticSiteCollector<'a> {
 
 struct RetainedReads<'a> {
     retained: &'a BTreeSet<SsaVar>,
-    uses: &'a mut BTreeSet<SsaVar>,
+    facts: &'a mut SemanticSiteFacts,
 }
 
 impl SemanticVisitor for RetainedReads<'_> {
+    fn enter_operation(&mut self, operation: &crate::ir::SemanticOperation) {
+        if operation.id.is_valid() && operation.direct_effects().may_throw() {
+            self.facts.throwers.push(operation.id);
+        }
+    }
+
     fn visit_register(&mut self, register: &RegisterArg) {
         if let Some(value) = SsaVar::from_reg(register) {
             if self.retained.contains(&value) {
-                self.uses.insert(value);
+                self.facts.uses.insert(value);
             }
         }
     }
@@ -1072,20 +1348,20 @@ mod tests {
 
         let retained = BTreeSet::from([left, right]);
         let liveness = SsaLiveness::analyze(&cfg, &retained).unwrap();
-        let interference = InterferenceGraph::build(
-            &cfg,
-            &crate::ir::SemanticNode::Empty,
-            &liveness,
-            &retained,
-            &BTreeSet::new(),
-            None,
-            || {
-                std::sync::Arc::new(crate::ir::analysis::SemanticFlowGraph::analyze(
-                    &crate::ir::SemanticNode::Empty,
-                ))
-            },
-        )
-        .unwrap();
+        let interference = InterferenceGraph::default()
+            .build(
+                &crate::ir::SemanticNode::Empty,
+                &liveness,
+                &retained,
+                &BTreeSet::new(),
+                &super::CopyLiveness::empty(&cfg),
+                || {
+                    std::sync::Arc::new(crate::ir::analysis::SemanticFlowGraph::analyze(
+                        &crate::ir::SemanticNode::Empty,
+                    ))
+                },
+            )
+            .unwrap();
 
         assert!(interference
             .hard_edges
@@ -1149,16 +1425,16 @@ mod tests {
 
         let retained = BTreeSet::from([old_value, unrelated_value, phi_value]);
         let liveness = SsaLiveness::analyze(&cfg, &retained).unwrap();
-        let interference = InterferenceGraph::build(
-            &cfg,
-            &semantic,
-            &liveness,
-            &retained,
-            &BTreeSet::from([phi_value]),
-            None,
-            || std::sync::Arc::new(crate::ir::analysis::SemanticFlowGraph::analyze(&semantic)),
-        )
-        .unwrap();
+        let interference = InterferenceGraph::default()
+            .build(
+                &semantic,
+                &liveness,
+                &retained,
+                &BTreeSet::from([phi_value]),
+                &super::CopyLiveness::empty(&cfg),
+                || std::sync::Arc::new(crate::ir::analysis::SemanticFlowGraph::analyze(&semantic)),
+            )
+            .unwrap();
 
         assert!(interference
             .hard_edges

@@ -1,0 +1,28 @@
+{
+  "probe": [
+    {"id": "empty", "arguments": ["probe", "3", "0", "0"], "expected": ["11", "8:1/"]},
+    {"id": "early", "arguments": ["probe", "-1", "3", "0"], "expected": ["12", "12:0/"]},
+    {"id": "first", "arguments": ["probe", "4", "4", "0"], "expected": ["8", "4:0/8:0/"]},
+    {"id": "later", "arguments": ["probe", "10", "4", "0"], "expected": ["8", "4:0/4:1/4:1/4:2/8:0/"]},
+    {"id": "miss", "arguments": ["probe", "19", "3", "0"], "expected": ["11", "4:0/4:1/4:1/4:2/4:2/4:3/8:1/"]},
+    {"id": "error", "arguments": ["probe", "7", "3", "16"], "expected": ["same-fault", "4:0/"]},
+    {"id": "after", "arguments": ["probe", "7", "3", "256"], "expected": ["same-fault", "4:0/4:1/8:0/"]},
+    {"id": "short", "arguments": ["probe", "-1", "4", "4096"], "expected": ["same-fault", "12:0/"]}
+  ],
+  "reverse": [
+    {"id": "neg", "arguments": ["reverse", "-8", "0", "0"], "expected": ["11", "8:1/"]},
+    {"id": "empty", "arguments": ["reverse", "8", "0", "0"], "expected": ["8", "8:0/"]},
+    {"id": "first", "arguments": ["reverse", "-8", "3", "0"], "expected": ["8", "4:0/8:0/"]},
+    {"id": "other", "arguments": ["reverse", "100", "3", "0"], "expected": ["8", "4:0/8:0/"]},
+    {"id": "error", "arguments": ["reverse", "1", "3", "16"], "expected": ["same-fault", "4:0/"]},
+    {"id": "after", "arguments": ["reverse", "100", "3", "256"], "expected": ["same-fault", "4:0/8:0/"]}
+  ],
+  "routed": [
+    {"id": "empty", "arguments": ["routed", "-9", "0", "0"], "expected": ["11", "8:1/"]},
+    {"id": "early", "arguments": ["routed", "2", "3", "0"], "expected": ["12", "12:0/"]},
+    {"id": "early-fault", "arguments": ["routed", "1", "3", "4096"], "expected": ["same-fault", "12:0/"]},
+    {"id": "negative", "arguments": ["routed", "-2", "3", "0"], "expected": ["11", "4:0/4:1/4:2/8:1/"]},
+    {"id": "inside", "arguments": ["routed", "-1", "2", "16"], "expected": ["same-fault", "4:0/"]},
+    {"id": "after", "arguments": ["routed", "-6", "2", "256"], "expected": ["same-fault", "4:0/4:1/8:1/"]}
+  ]
+}

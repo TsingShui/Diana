@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "dex-cleanup-results",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "CleanupResults.java",
+    "CleanupResults.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LCleanupResults;->afterLoop(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LCleanupResults;->escapingWrite(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LCleanupResults;->rethrow(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LCleanupResults;->reset(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

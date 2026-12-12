@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-loop-flags-nested",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "LoopFlagsNested.java",
+    "LoopFlagsNested.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LLoopFlagsNested;->probe(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LLoopFlagsNested;->reverse(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LLoopFlagsNested;->routed(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

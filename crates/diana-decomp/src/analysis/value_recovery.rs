@@ -284,6 +284,21 @@ impl ValueRecovery {
             }
         }
         if let Some(regions) = regions {
+            for (&landing, &body) in regions.handler_adapters() {
+                if cfg.block(body).is_some_and(|block| {
+                    block
+                        .insns
+                        .iter()
+                        .any(|i| i.insn_type == crate::ir::InsnType::Phi)
+                }) {
+                    projected_snapshots.extend(
+                        cfg.predecessors_with_kind(landing)
+                            .iter()
+                            .filter(|(_, kind)| kind.is_exception())
+                            .filter_map(|&(source, _)| exceptional_instruction(cfg, source)),
+                    );
+                }
+            }
             projected_snapshots.extend(
                 regions
                     .cleanup_catch_values()
@@ -420,13 +435,10 @@ impl SemanticTransform<SsaSemantics> for ValueRecovery {
                 let specialization_actions = recovery
                     .specializations
                     .into_iter()
-                    .map(|specialization| {
-                        recovered_phis.insert(specialization.result);
-                        ValueAction::ReplaceAt {
-                            event: 0,
-                            key: specialization.result,
-                            replacements: specialization.replacements,
-                        }
+                    .map(|specialization| ValueAction::ReplaceAt {
+                        event: 0,
+                        key: specialization.result,
+                        replacements: specialization.replacements,
                     })
                     .collect::<Vec<_>>();
                 placement.apply(method.body_mut())?;

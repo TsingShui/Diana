@@ -1,0 +1,35 @@
+{
+  "afterLoop": [
+    {"id": "break", "arguments": ["afterLoop", "0", "1", "0"], "expected": ["-6", "6:0/11:-6/"]},
+    {"id": "complete", "arguments": ["afterLoop", "5", "-1", "0"], "expected": ["-16", "5:5/5:5/5:5/6:5/11:-16/"]},
+    {"id": "body-fault", "arguments": ["afterLoop", "3", "4", "32"], "expected": ["same-fault", "5:3/6:3/11:-12/"]},
+    {"id": "first-cleanup", "arguments": ["afterLoop", "3", "4", "64"], "expected": ["same-fault", "5:3/5:3/5:3/6:3/"]},
+    {"id": "last-cleanup", "arguments": ["afterLoop", "0", "5", "2048"], "expected": ["same-fault", "6:0/11:-6/"]},
+    {"id": "both", "arguments": ["afterLoop", "1", "2", "96"], "expected": ["same-fault", "5:1/6:1/"]},
+    {"id": "wrap", "arguments": ["afterLoop", "2147483647", "4", "0"], "expected": ["-4", "5:2147483647/5:2147483647/5:2147483647/6:2147483647/11:-4/"]}
+  ],
+  "escapingWrite": [
+    {"id": "normal", "arguments": ["escapingWrite", "1", "2", "0"], "expected": ["63", "9:3/10:1/3:20/"]},
+    {"id": "first", "arguments": ["escapingWrite", "1", "2", "512"], "expected": ["9", "9:3/10:1/3:2/"]},
+    {"id": "second", "arguments": ["escapingWrite", "1", "2", "1024"], "expected": ["63", "9:3/10:1/3:20/"]},
+    {"id": "both", "arguments": ["escapingWrite", "1", "2", "1536"], "expected": ["9", "9:3/10:1/3:2/"]},
+    {"id": "after", "arguments": ["escapingWrite", "1", "2", "8"], "expected": ["same-fault", "9:3/10:1/3:20/"]},
+    {"id": "wrap", "arguments": ["escapingWrite", "2", "2147483647", "0"], "expected": ["-2147483594", "9:3/10:2/3:-2147483631/"]}
+  ],
+  "rethrow": [
+    {"id": "normal", "arguments": ["rethrow", "2", "0", "0"], "expected": ["0", "7:0/14:3/"]},
+    {"id": "pending-above", "arguments": ["rethrow", "4", "0", "128"], "expected": ["0", "7:0/14:3/16:3/"]},
+    {"id": "pending-below", "arguments": ["rethrow", "2", "0", "128"], "expected": ["0", "7:0/14:3/17:3/"]},
+    {"id": "second", "arguments": ["rethrow", "2", "0", "16384"], "expected": ["0", "7:0/14:3/17:3/"]},
+    {"id": "both", "arguments": ["rethrow", "4", "0", "16512"], "expected": ["0", "7:0/14:3/16:3/"]},
+    {"id": "catch-fault", "arguments": ["rethrow", "4", "0", "65664"], "expected": ["same-fault", "7:0/14:3/16:3/"]}
+  ],
+  "reset": [
+    {"id": "normal", "arguments": ["reset", "2", "1", "0"], "expected": ["12", "3:4/8:2/12:11/"]},
+    {"id": "outer", "arguments": ["reset", "2", "1", "8"], "expected": ["0", "3:4/"]},
+    {"id": "body", "arguments": ["reset", "2", "1", "256"], "expected": ["0", "3:4/8:2/12:11/"]},
+    {"id": "cleanup", "arguments": ["reset", "2", "1", "4096"], "expected": ["0", "3:4/8:2/12:11/"]},
+    {"id": "replacement", "arguments": ["reset", "2", "1", "4352"], "expected": ["0", "3:4/8:2/12:11/"]},
+    {"id": "overflow", "arguments": ["reset", "2147483647", "-1", "0"], "expected": ["-6", "3:-2147483647/8:2147483647/12:7/"]}
+  ]
+}

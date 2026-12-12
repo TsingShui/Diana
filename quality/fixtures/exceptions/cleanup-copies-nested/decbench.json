@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "dex-cleanup-copies-nested",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "CleanupCopiesNested.java",
+    "CleanupCopiesNested.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LCleanupCopiesNested;->pending(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LCleanupCopiesNested;->paired(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LCleanupCopiesNested;->offset(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LCleanupCopiesNested;->dispatch(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m5",
+      "member": "LCleanupCopiesNested;->sharedEntry(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

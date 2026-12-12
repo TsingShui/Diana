@@ -206,7 +206,8 @@ pub struct DexJavaDialect {
     source_value_types: SourceTypeStates<crate::ir::analysis::SsaVar, JavaType>,
     source_variable_requirements: BTreeMap<u32, JavaType>,
     source_value_requirements: BTreeMap<crate::ir::analysis::SsaVar, JavaType>,
-    primitive_expression_types: RefCell<BTreeMap<InstructionId, Option<PrimitiveType>>>,
+    primitive_expression_types:
+        RefCell<BTreeMap<InstructionId, (SemanticOperation, Option<PrimitiveType>)>>,
     class_assignability: RefCell<super::source_types::AssignabilityCache>,
     source_field_types: Arc<BTreeMap<FieldReference, JavaType>>,
     generic_fields: Arc<BTreeMap<FieldReference, GenericFieldContract>>,
@@ -1178,24 +1179,23 @@ impl DexJavaDialect {
     }
 
     fn source_primitive_type(&self, expression: &SemanticExpression) -> Option<PrimitiveType> {
-        let identity = expression
-            .as_operation()
-            .map(|operation| operation.id)
-            .filter(|identity| identity.is_valid());
-        if let Some(cached) = identity.and_then(|identity| {
-            self.primitive_expression_types
-                .borrow()
-                .get(&identity)
-                .copied()
-        }) {
-            return cached;
+        let Some(operation) = expression.as_operation().filter(|op| op.id.is_valid()) else {
+            return self.infer_source_primitive_type(expression);
+        };
+        // A copied instruction can acquire different operands in each arm.
+        // Only immutable occurrences sharing the same operation data still
+        // describe the same expression. Keep one cache entry per DEX site.
+        if let Some((cached, primitive)) =
+            self.primitive_expression_types.borrow().get(&operation.id)
+        {
+            if std::ptr::eq(&**cached, &**operation) {
+                return *primitive;
+            }
         }
         let primitive = self.infer_source_primitive_type(expression);
-        if let Some(identity) = identity {
-            self.primitive_expression_types
-                .borrow_mut()
-                .insert(identity, primitive);
-        }
+        self.primitive_expression_types
+            .borrow_mut()
+            .insert(operation.id, (operation.clone(), primitive));
         primitive
     }
 
@@ -1261,11 +1261,13 @@ impl DexJavaDialect {
             }
             break;
         }
-        if let Some(ty) = expression
-            .as_register()
-            .and_then(|register| register.code_var)
-            .and_then(|code_var| self.source_variable_types.get(&code_var))
-        {
+        // A boolean producer can initialize an integer slot. Reads of
+        // that slot must use the same storage domain as its declaration.
+        if let Some(ty) = expression.as_register().and_then(|register| {
+            self.source_variable_types
+                .get(&register.code_var?)
+                .filter(|ty| self.source_type_fits_storage(register, ty))
+        }) {
             return match ty {
                 JavaType::Primitive(primitive) => Some(Self::erased_primitive(*primitive)),
                 JavaType::Class(_) | JavaType::Variable(_) | JavaType::Array(_) => None,
@@ -1387,6 +1389,9 @@ impl DexJavaDialect {
                 Some(ArithOp::And | ArithOp::Or | ArithOp::Xor)
             )
             && operation.operands().len() == 2
+            // Zero and one are also ordinary integer operands. A Boolean
+            // interpretation needs evidence beyond their bit patterns.
+            && operation.operands().iter().any(|operand| Self::constant(operand).is_none())
             && operation.operands().iter().all(|operand| {
                 matches!(Self::constant(operand), Some(0) | Some(1))
                     || self.source_primitive_type(operand) == Some(PrimitiveType::Boolean)

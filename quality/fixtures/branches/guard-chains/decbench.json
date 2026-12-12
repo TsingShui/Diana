@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-guard-chains",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "GuardChains.java",
+    "GuardChains.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LGuardChains;->continueOrBreak(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LGuardChains;->guarded(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LGuardChains;->intervening(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

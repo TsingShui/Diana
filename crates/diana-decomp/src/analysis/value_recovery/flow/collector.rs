@@ -267,6 +267,25 @@ impl<'ir> FlowCollector<'ir> {
             } else {
                 EffectSummary::statement(statement)
             };
+            // In allocated code a local overwrite in a protected body can
+            // change the value read by a catch even when the arithmetic is
+            // pure. A later sink of a throwing operation must respect it.
+            let effect = if self.graph.identity() == super::ValueIdentity::Source
+                && !self.protections.is_empty()
+                && definition
+                    .and_then(|result| self.graph.key(result))
+                    .is_some_and(|key| {
+                        self.graph.is_bound(key)
+                            || self
+                                .graph
+                                .definitions
+                                .get(&key)
+                                .is_some_and(|defs| defs.len() > 1)
+                    }) {
+                effect.join(EffectSummary::statement_boundary())
+            } else {
+                effect
+            };
             self.record_effect(Some(site), execution_domain, effect);
         }
         Ok(())
@@ -345,16 +364,15 @@ impl<'ir> FlowCollector<'ir> {
             } => {
                 let current = *next_predicate;
                 *next_predicate += 1;
-                *prefix = prefix.clone().join(
-                    self.visit_predicate_uses(
-                        condition,
-                        domain,
-                        event,
-                        OperandContext::PREDICATE,
-                        site.map(|site| UseSite::SelectedPredicate(site, current))
-                            .into(),
-                    )?,
-                );
+                self.visit_predicate_in_order(
+                    condition,
+                    domain,
+                    event,
+                    prefix,
+                    OperandContext::PREDICATE,
+                    site.map(|site| UseSite::SelectedPredicate(site, current))
+                        .into(),
+                )?;
                 let condition = self.graph.logic.predicate(condition)?;
                 let true_domain = self.graph.logic.and(domain, condition)?;
                 let negated = self.graph.logic.not(condition)?;
@@ -436,17 +454,35 @@ impl<'ir> FlowCollector<'ir> {
         context: OperandContext,
         location: UseLocation,
     ) -> Result<EffectSummary, ValueRecoveryError> {
+        let mut prefix = EffectSummary::pure();
+        self.visit_predicate_in_order(predicate, domain, event, &mut prefix, context, location)?;
+        Ok(prefix)
+    }
+
+    // A select evaluates its test after any earlier operands in the enclosing
+    // expression. Record that prefix on uses inside the test itself, before
+    // adding the test's own effects for its arms.
+    fn visit_predicate_in_order(
+        &mut self,
+        predicate: &SemanticPredicate,
+        domain: ControlDomain,
+        event: usize,
+        prefix: &mut EffectSummary,
+        context: OperandContext,
+        location: UseLocation,
+    ) -> Result<(), ValueRecoveryError> {
+        let direct_scope = (matches!(location.site(), Some(UseSite::Predicate(_)))
+            && matches!(predicate.without_negations().0, SemanticPredicate::Test(_)))
+        .then_some(self.scope);
         let mut pending = Vec::new();
         let mut current = (predicate, domain);
-        let mut evaluation_prefix = EffectSummary::pure();
         loop {
             let (predicate, domain) = current;
             match predicate {
                 SemanticPredicate::True | SemanticPredicate::False => {}
                 SemanticPredicate::Test(insn) => {
-                    // Placement only queries occurrence points for observable tests. A
-                    // replicated instruction can carry different rewritten operands:
-                    // use the same selected test as the placement proof.
+                    // Even a pure comparison needs its original read point.
+                    // A source variable may change before a later selection.
                     if let Some(operand_point) = location.point().filter(|_| {
                         self.graph.identity() == super::ValueIdentity::Source
                             && insn.id.is_valid()
@@ -454,7 +490,7 @@ impl<'ir> FlowCollector<'ir> {
                                 .graph
                                 .predicate_tests
                                 .get(&insn.id)
-                                .is_some_and(|test| !test.effects().without_control().is_pure())
+                                .is_some_and(super::PredicateTests::needs_occurrence)
                     }) {
                         let effect_point = location
                             .site()
@@ -466,19 +502,14 @@ impl<'ir> FlowCollector<'ir> {
                             .entry(insn.id)
                             .or_default()
                             .insert(PredicateUseFact {
+                                event,
+                                direct_scope,
                                 operand_point,
                                 effect_point,
                                 domain,
                             });
                     }
-                    self.visit_operation_uses(
-                        insn,
-                        domain,
-                        event,
-                        &mut evaluation_prefix,
-                        context,
-                        location,
-                    )?;
+                    self.visit_operation_uses(insn, domain, event, prefix, context, location)?;
                 }
                 SemanticPredicate::Not(inner) => {
                     current = (inner.as_ref(), domain);
@@ -505,7 +536,7 @@ impl<'ir> FlowCollector<'ir> {
             let Some(next) = pending.pop() else { break };
             current = next;
         }
-        Ok(evaluation_prefix)
+        Ok(())
     }
 
     fn visit_expression_uses(
@@ -566,13 +597,14 @@ impl<'ir> FlowCollector<'ir> {
                     when_false,
                 }) => {
                     covers_operation = false;
-                    *prefix = prefix.clone().join(self.visit_predicate_uses(
+                    self.visit_predicate_in_order(
                         condition,
                         domain,
                         event,
+                        prefix,
                         context.predicate(),
                         location,
-                    )?);
+                    )?;
                     let condition = self.graph.logic.predicate(condition)?;
                     let true_domain = self.graph.logic.and(domain, condition)?;
                     let negated = self.graph.logic.not(condition)?;
@@ -678,13 +710,14 @@ impl<'ir> FlowCollector<'ir> {
                 when_true,
                 when_false,
             } => {
-                *prefix = prefix.clone().join(self.visit_predicate_uses(
+                self.visit_predicate_in_order(
                     condition,
                     domain,
                     event,
+                    prefix,
                     context.predicate(),
                     location,
-                )?);
+                )?;
                 let condition = self.graph.logic.predicate(condition)?;
                 let true_domain = self.graph.logic.and(domain, condition)?;
                 let negated = self.graph.logic.not(condition)?;

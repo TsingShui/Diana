@@ -1,0 +1,37 @@
+{
+  "compare": [
+    {"id": "less", "arguments": ["compare", "9", "1", "0"], "expected": ["1", "4:9/9:9/"]},
+    {"id": "same", "arguments": ["compare", "3", "3", "0"], "expected": ["0", "4:3/9:3/"]},
+    {"id": "greater", "arguments": ["compare", "3", "5", "0"], "expected": ["0", "4:3/9:3/"]},
+    {"id": "body", "arguments": ["compare", "8", "-2", "16"], "expected": ["0", "4:8/9:8/"]},
+    {"id": "after", "arguments": ["compare", "4", "-2", "512"], "expected": ["0", "4:4/9:4/"]},
+    {"id": "both", "arguments": ["compare", "4", "-2", "528"], "expected": ["0", "4:4/9:4/"]}
+  ],
+  "reset": [
+    {"id": "normal", "arguments": ["reset", "3", "5", "0"], "expected": ["15", "3:3/4:3/9:3/"]},
+    {"id": "first", "arguments": ["reset", "3", "5", "8"], "expected": ["3", "3:3/"]},
+    {"id": "inner", "arguments": ["reset", "-3", "2", "16"], "expected": ["-3", "3:-3/4:-3/9:-3/"]},
+    {"id": "after", "arguments": ["reset", "2", "-1", "512"], "expected": ["2", "3:2/4:2/9:2/"]},
+    {"id": "both", "arguments": ["reset", "4", "2", "528"], "expected": ["4", "3:4/4:4/9:4/"]},
+    {"id": "overflow", "arguments": ["reset", "2147483647", "1", "0"], "expected": ["-1", "3:2147483647/4:2147483647/9:2147483647/"]}
+  ],
+  "commit": [
+    {"id": "negative", "arguments": ["commit", "-3", "4", "0"], "expected": ["-3", "3:-3/4:-3/5:0/9:-3/"]},
+    {"id": "positive", "arguments": ["commit", "2", "3", "0"], "expected": ["-2", "3:2/4:2/5:0/9:2/"]},
+    {"id": "first", "arguments": ["commit", "-5", "6", "8"], "expected": ["5", "3:-5/"]},
+    {"id": "inner", "arguments": ["commit", "-7", "9", "16"], "expected": ["7", "3:-7/4:-7/5:0/9:-7/"]},
+    {"id": "cleanup", "arguments": ["commit", "-3", "2", "32"], "expected": ["3", "3:-3/4:-3/5:0/"]},
+    {"id": "tail", "arguments": ["commit", "-8", "0", "512"], "expected": ["8", "3:-8/4:-8/5:0/9:-8/"]},
+    {"id": "replacement", "arguments": ["commit", "-5", "1", "48"], "expected": ["5", "3:-5/4:-5/5:0/"]}
+  ],
+  "emptyEntry": [
+    {"id": "zero", "arguments": ["emptyEntry", "0", "0", "0"], "expected": ["0", "1:0/8:3/15:0/"]},
+    {"id": "skip", "arguments": ["emptyEntry", "5", "2", "0"], "expected": ["0", "8:3/15:2/"]},
+    {"id": "less", "arguments": ["emptyEntry", "-3", "0", "0"], "expected": ["0", "1:-3/8:3/15:0/"]},
+    {"id": "first", "arguments": ["emptyEntry", "0", "0", "2"], "expected": ["0", "1:0/8:3/15:0/"]},
+    {"id": "cleanup", "arguments": ["emptyEntry", "0", "0", "256"], "expected": ["0", "1:0/8:3/"]},
+    {"id": "late", "arguments": ["emptyEntry", "-3", "0", "32768"], "expected": ["0", "1:-3/8:3/15:0/"]},
+    {"id": "both", "arguments": ["emptyEntry", "0", "0", "258"], "expected": ["0", "1:0/8:3/"]},
+    {"id": "dead", "arguments": ["emptyEntry", "-1", "0", "4"], "expected": ["0", "8:3/15:0/"]}
+  ]
+}

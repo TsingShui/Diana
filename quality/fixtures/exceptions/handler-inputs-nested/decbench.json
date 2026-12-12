@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-handler-inputs-nested",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "HandlerInputsNested.java",
+    "HandlerInputsNested.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LHandlerInputsNested;->observe(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LHandlerInputsNested;->pending(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LHandlerInputsNested;->arm(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

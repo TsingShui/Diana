@@ -1,0 +1,14 @@
+{
+  "evaluate": [
+    {"id": "bypass", "arguments": ["-1", "17", "62"], "expected": ["17", ""]},
+    {"id": "keep", "arguments": ["1", "3", "0"], "expected": ["43", "1:1/2:1/3:3/5:5:12/"]},
+    {"id": "equal", "arguments": ["1", "4", "0"], "expected": ["31", "1:1/2:1/3:7/5:5:24/"]},
+    {"id": "overflows", "arguments": ["0", "2147483647", "0"], "expected": ["-2147483635", "1:0/2:0/3:-2147483646/5:2:-2147483639/"]},
+    {"id": "guard-fault", "arguments": ["1", "4", "2"], "expected": ["7", "1:1/4:1/"]},
+    {"id": "left-fault", "arguments": ["1", "4", "4"], "expected": ["7", "1:1/2:1/4:1/"]},
+    {"id": "right-fault", "arguments": ["1", "4", "8"], "expected": ["7", "1:1/2:1/3:7/4:1/"]},
+    {"id": "pair-fault", "arguments": ["1", "3", "32"], "expected": ["7", "1:1/2:1/3:3/5:5:12/4:1/"]},
+    {"id": "guard-before-left", "arguments": ["1", "4", "6"], "expected": ["7", "1:1/4:1/"]},
+    {"id": "handler-escapes", "arguments": ["1", "4", "20"], "expected": ["same-fault", "1:1/2:1/4:1/"]}
+  ]
+}

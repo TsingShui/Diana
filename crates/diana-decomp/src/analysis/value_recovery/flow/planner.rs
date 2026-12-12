@@ -854,6 +854,7 @@ impl<'a> ValuePlanner<'a> {
             *site_uses.entry(site).or_insert(0usize) += 1;
         }
         let mut replacements = Vec::with_capacity(uses.len());
+        let mut needs_class_removal = false;
         let mut remove_definitions = BTreeSet::new();
         let control_only = uses.iter().all(|usage| {
             matches!(
@@ -901,6 +902,10 @@ impl<'a> ValuePlanner<'a> {
                 && self.can_remove_definition(&definitions[definition], usage)?
             {
                 remove_definitions.extend(definitions[definition].site);
+            } else if !Self::selection_effect(&definitions[definition]).is_pure() {
+                // If a different definition or use keeps this local alive,
+                // a partial replacement would repeat the observable operation.
+                needs_class_removal = true;
             }
             replacements.push((
                 site,
@@ -909,13 +914,14 @@ impl<'a> ValuePlanner<'a> {
                 },
             ));
         }
-        if replacements.is_empty() {
+        let remove_key = complete && replacements.len() == uses.len();
+        if replacements.is_empty() || (needs_class_removal && !remove_key) {
             return Ok(None);
         }
         Ok(Some(ValueAction::InlineAt {
             event,
             key: definitions[0].key,
-            remove_key: complete && replacements.len() == uses.len(),
+            remove_key,
             remove_definitions: remove_definitions.into_iter().collect(),
             replacements,
         }))
@@ -1092,7 +1098,7 @@ impl<'a> ValuePlanner<'a> {
             });
         }
         let Some(movable_predicates) =
-            self.movable_source_predicates(&care, &inputs, usage, target)?
+            self.movable_source_predicates(&care, &inputs, definitions, usage, target)?
         else {
             return Ok(None);
         };
@@ -1103,6 +1109,18 @@ impl<'a> ValuePlanner<'a> {
                     return Ok(None);
                 }
             };
+        if !movable_predicates.is_empty() {
+            let SemanticExpression::Select { condition, .. } = &expression else {
+                return Ok(None);
+            };
+            let (crate::ir::SemanticPredicate::Test(test), _) = condition.without_negations()
+            else {
+                return Ok(None);
+            };
+            if !movable_predicates.contains(&test.id) {
+                return Ok(None);
+            }
+        }
         if usage.requires_replayable && !EffectSummary::expression(&expression).is_pure() {
             return Ok(None);
         }
@@ -1132,6 +1150,7 @@ impl<'a> ValuePlanner<'a> {
         &self,
         care: &BoolExpr,
         inputs: &[SourceSelectionInput],
+        definitions: &[DefinitionFact],
         usage: &UseFact,
         target: crate::ir::analysis::SemanticFlowPoint,
     ) -> Result<Option<BTreeSet<crate::ir::InstructionId>>, ValueRecoveryError> {
@@ -1140,7 +1159,7 @@ impl<'a> ValuePlanner<'a> {
             symbols.extend(input.gate.symbols());
         }
         let mut movable = BTreeSet::new();
-        let mut observable = Vec::new();
+
         for symbol in symbols {
             let crate::ir::BoolVariable::Instruction(instruction) = symbol else {
                 continue;
@@ -1153,11 +1172,13 @@ impl<'a> ValuePlanner<'a> {
             if boundary.required {
                 return Ok(None);
             }
-            let effect = EffectSummary::operation(test).without_control();
-            if effect.is_pure() {
+            if !super::PredicateTests::needs_occurrence(test) {
                 continue;
             }
-            if effect.conflicts_with_prefix(self.graph().evaluation_prefix(usage), true) {
+            let effect = EffectSummary::operation(test).without_control();
+            if !effect.is_pure()
+                && effect.conflicts_with_prefix(self.graph().evaluation_prefix(usage), true)
+            {
                 return Ok(None);
             }
             let Some(occurrences) = self.graph().predicate_uses.get(&instruction) else {
@@ -1173,11 +1194,43 @@ impl<'a> ValuePlanner<'a> {
                         .unwrap_or(false)
                 })
                 .collect::<Vec<_>>();
+            // Replaying a pure predicate after either arm has changed
+            // one of its inputs selects using the wrong version. Keep the
+            // original edge assignments when the read is no longer stable.
+            if relevant.is_empty()
+                || relevant.iter().any(|occurrence| {
+                    !self.predicate_operands_unchanged(test, occurrence.operand_point, target)
+                })
+            {
+                return Ok(None);
+            }
+            if effect.is_pure() {
+                continue;
+            }
             if relevant.len() != 1 {
                 return Ok(None);
             }
             let occurrence = relevant[0];
-            if !self.predicate_operands_unchanged(test, occurrence.operand_point, target) {
+            // A consumer may absorb an observable test only if both arms
+            // consist entirely of this local's assignments and the next
+            // evaluation owns the result. Otherwise another selection (or
+            // the surviving branch) would evaluate that same test again.
+            if !movable.is_empty()
+                || definitions.len() != 2
+                || occurrence.direct_scope != Some(usage.scope)
+                || usage.event.checked_sub(occurrence.event) != Some(definitions.len() + 1)
+                || definitions
+                    .iter()
+                    .any(|d| d.event <= occurrence.event || d.event >= usage.event)
+                || !self
+                    .graph()
+                    .logic
+                    .equivalent(occurrence.domain, usage.domain)?
+                || !matches!(
+                    usage.location.site(),
+                    Some(UseSite::Statement(_) | UseSite::Leave(_) | UseSite::Predicate(_))
+                )
+            {
                 return Ok(None);
             }
             match self.facts.effect_stability(
@@ -1197,13 +1250,6 @@ impl<'a> ValuePlanner<'a> {
                     return Ok(None);
                 }
             }
-            if observable
-                .iter()
-                .any(|existing: &EffectSummary| effect.conflicts_with(existing))
-            {
-                return Ok(None);
-            }
-            observable.push(effect);
             movable.insert(instruction);
         }
         Ok(Some(movable))

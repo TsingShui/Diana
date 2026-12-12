@@ -1,0 +1,11 @@
+{
+  "evaluate": [
+    {"id": "below", "arguments": ["evaluate", "4", "2", "0"], "expected": ["1", ""]},
+    {"id": "boundary", "arguments": ["evaluate", "-3", "3", "32"], "expected": ["-7", ""]},
+    {"id": "large", "arguments": ["evaluate", "6", "4", "0"], "expected": ["15", "5:4/"]},
+    {"id": "negative", "arguments": ["evaluate", "8", "-1", "512"], "expected": ["8", ""]},
+    {"id": "catch", "arguments": ["evaluate", "1", "5", "32"], "expected": ["8", "5:5/9:0/"]},
+    {"id": "second-fault", "arguments": ["evaluate", "1", "5", "544"], "expected": ["same-fault", "5:5/9:0/"]},
+    {"id": "wrap", "arguments": ["evaluate", "4", "2147483647", "0"], "expected": ["-7", "5:2147483647/"]}
+  ]
+}

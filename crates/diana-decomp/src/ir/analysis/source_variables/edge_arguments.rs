@@ -3,9 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::{
-    analysis::{InstructionEffects, SsaValueGraph, SsaVar},
-    BlockId, EdgeKind, InsnArg, InsnNode, InsnType, InstructionEquivalence, InstructionTransform,
-    InstructionTree, RegisterArg, CFG,
+    analysis::{SsaValueGraph, SsaVar},
+    BlockId, EdgeKind, InsnArg, InsnNode, InsnType, InstructionEquivalence, CFG,
 };
 
 use super::{ControlContractions, SourceVariableError};
@@ -16,6 +15,28 @@ pub(super) struct ResolvedEdgeArgument {
     pub(super) entry: BlockId,
     pub(super) edge_kind: EdgeKind,
     pub(super) value: EdgeArgumentValue,
+}
+
+impl ResolvedEdgeArgument {
+    /// Only elided rethrows project back onto the protected calls. A
+    /// retained rethrow sees values produced by cleanup itself. Allocation
+    /// and lowering must agree on the actual write sites in either case.
+    pub(super) fn copy_predecessors<'a>(
+        &self,
+        cfg: &CFG,
+        regions: &'a crate::ir::RegionGraph,
+    ) -> impl Iterator<Item = BlockId> + 'a {
+        let projected = self
+            .edge_kind
+            .is_exception()
+            .then(|| regions.elided_rethrow_sources(cfg, self.predecessor))
+            .flatten();
+        projected
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(projected.is_none().then_some(self.predecessor))
+    }
 }
 
 #[derive(Clone)]
@@ -48,6 +69,7 @@ pub(super) struct ContractedEdgeArguments<'a> {
     values: &'a SsaValueGraph,
     constants: &'a BTreeMap<SsaVar, InsnArg>,
     contractions: &'a ControlContractions,
+    statements: &'a BTreeSet<SsaVar>,
 }
 
 impl<'a> ContractedEdgeArguments<'a> {
@@ -56,23 +78,23 @@ impl<'a> ContractedEdgeArguments<'a> {
         values: &'a SsaValueGraph,
         constants: &'a BTreeMap<SsaVar, InsnArg>,
         contractions: &'a ControlContractions,
+        statements: &'a BTreeSet<SsaVar>,
     ) -> Self {
         Self {
             cfg,
             values,
             constants,
             contractions,
+            statements,
         }
     }
 
-    pub(super) fn resolve(
+    fn resolve(
         &self,
         successor: BlockId,
         phi: &InsnNode,
+        component: &BTreeSet<BlockId>,
     ) -> Result<Option<Vec<ResolvedEdgeArgument>>, SourceVariableError> {
-        let (terminal, members) = self.contractions.phi_component(successor);
-        let mut component = members.clone();
-        component.remove(&terminal);
         if component.is_empty()
             || !phi
                 .payload
@@ -96,12 +118,12 @@ impl<'a> ContractedEdgeArguments<'a> {
             .collect::<BTreeSet<_>>();
         let mut resolved = Vec::new();
         for (predecessor, entry, edge_kind) in boundaries {
-            let reachable = self.reachable(entry, &component);
+            let reachable = self.reachable(entry, component);
             let mut evaluator = BoundaryEvaluator::new(
                 self.cfg,
                 self.values,
                 self.constants,
-                &component,
+                component,
                 &reachable,
                 BoundaryEdge {
                     predecessor,
@@ -131,20 +153,26 @@ impl<'a> ContractedEdgeArguments<'a> {
         successor: BlockId,
         phi: &InsnNode,
     ) -> Result<Vec<ResolvedEdgeArgument>, SourceVariableError> {
-        let contracted = self.resolve(successor, phi)?;
-        let preserve_contracted_edges = contracted.is_none();
+        let (terminal, members) = self.contractions.phi_component(successor);
+        let mut component = members.clone();
+        component.remove(&terminal);
+        if !component.is_empty() {
+            if let Some(landing) = self.retained_catch_exit(phi) {
+                component.remove(&landing);
+            }
+        }
+        let contracted = self.resolve(successor, phi, &component)?;
+        // Only edges inside the component just evaluated were replaced.
+        // A second contraction domain can share a later target without
+        // having contributed any inputs to this Phi.
+        let replaced = contracted.is_some();
         let mut resolved = contracted.unwrap_or_default();
         resolved.extend(
             phi.payload
                 .phi_edges
                 .iter()
                 .zip(&phi.args)
-                .filter(|((predecessor, _), _)| {
-                    preserve_contracted_edges
-                        || !self
-                            .contractions
-                            .shares_quotient_node(*predecessor, successor)
-                })
+                .filter(|((predecessor, _), _)| !replaced || !component.contains(predecessor))
                 .map(|(&(predecessor, edge_kind), value)| ResolvedEdgeArgument {
                     predecessor,
                     entry: successor,
@@ -154,6 +182,31 @@ impl<'a> ContractedEdgeArguments<'a> {
         );
         resolved.sort_by_key(|argument| (argument.predecessor, argument.entry, argument.edge_kind));
         Ok(resolved)
+    }
+
+    /// Preserve a catch's own assignment at the normal join. Projecting
+    /// it to each thrower can write it in a shared finally on a successful
+    /// path. When several landing blocks feed one handler, the surviving
+    /// assignment belongs to just one dispatch, so keep edge resolution.
+    fn retained_catch_exit(&self, phi: &InsnNode) -> Option<BlockId> {
+        let mut landings =
+            phi.payload
+                .phi_edges
+                .iter()
+                .zip(&phi.args)
+                .filter(|((pred, kind), _)| {
+                    let incoming = self.cfg.predecessors_with_kind(*pred);
+                    !kind.is_exception()
+                        && !incoming.is_empty()
+                        && incoming.iter().all(|(_, edge)| edge.is_exception())
+                });
+        let (&(block, _), input) = landings.next()?;
+        if landings.next().is_some() {
+            return None;
+        }
+        let value = SsaVar::from_reg(input.as_register()?)?;
+        let definition = self.values.value(value)?.definition?;
+        (definition.block == block && self.statements.contains(&value)).then_some(block)
     }
 
     fn reachable(&self, entry: BlockId, component: &BTreeSet<BlockId>) -> BTreeSet<BlockId> {
@@ -263,23 +316,11 @@ impl<'a> BoundaryEvaluator<'a> {
                 .unwrap_or(SymbolicValue::Conflict),
             InsnType::MoveException => SymbolicValue::DestinationBinding,
             InsnType::Phi => self.merge_phi_inputs(block, instruction),
-            _ if InstructionEffects::of_tree(instruction).is_pure() => {
-                self.evaluate_expression(instruction)
-            }
+            // Phi copies can transport constants and existing registers.
+            // A recomputed expression has no copy representation, even if
+            // it is pure. Keep its original edges so the producing cleanup
+            // can run before a later exception captures the result.
             _ => SymbolicValue::Conflict,
-        }
-    }
-
-    fn evaluate_expression(&self, instruction: &InsnNode) -> SymbolicValue {
-        let mut substitution = BoundarySubstitution::new(self);
-        let expression = match InstructionTree::transform(instruction.clone(), &mut substitution) {
-            Ok(expression) => expression,
-            Err(_) => return SymbolicValue::Conflict,
-        };
-        match substitution.failure {
-            Some(SymbolicFailure::Unknown) => SymbolicValue::Unknown,
-            Some(SymbolicFailure::Conflict) => SymbolicValue::Conflict,
-            None => SymbolicValue::Known(InsnArg::wrap(expression)),
         }
     }
 
@@ -322,48 +363,6 @@ impl<'a> BoundaryEvaluator<'a> {
             .get(&value)
             .cloned()
             .unwrap_or(SymbolicValue::Unknown)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SymbolicFailure {
-    Unknown,
-    Conflict,
-}
-
-struct BoundarySubstitution<'evaluator, 'cfg> {
-    evaluator: &'evaluator BoundaryEvaluator<'cfg>,
-    failure: Option<SymbolicFailure>,
-}
-
-impl<'evaluator, 'cfg> BoundarySubstitution<'evaluator, 'cfg> {
-    fn new(evaluator: &'evaluator BoundaryEvaluator<'cfg>) -> Self {
-        Self {
-            evaluator,
-            failure: None,
-        }
-    }
-
-    fn record(&mut self, failure: SymbolicFailure) {
-        if self.failure != Some(SymbolicFailure::Conflict) {
-            self.failure = Some(failure);
-        }
-    }
-}
-
-impl InstructionTransform for BoundarySubstitution<'_, '_> {
-    fn transform_register(&mut self, register: RegisterArg) -> InsnArg {
-        match self.evaluator.argument(&InsnArg::Reg(register.clone())) {
-            SymbolicValue::Known(argument) => argument,
-            SymbolicValue::Unknown => {
-                self.record(SymbolicFailure::Unknown);
-                InsnArg::Reg(register)
-            }
-            SymbolicValue::DestinationBinding | SymbolicValue::Conflict => {
-                self.record(SymbolicFailure::Conflict);
-                InsnArg::Reg(register)
-            }
-        }
     }
 }
 

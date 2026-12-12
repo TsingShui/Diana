@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-loop-flags",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "LoopFlags.java",
+    "LoopFlags.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LLoopFlags;->word(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LLoopFlags;->use(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LLoopFlags;->test(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "dex-handler-lifetimes-nested",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "HandlerLifetimesNested.java",
+    "HandlerLifetimesNested.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LHandlerLifetimesNested;->commit(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m5",
+      "member": "LHandlerLifetimesNested;->relay(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LHandlerLifetimesNested;->once(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LHandlerLifetimesNested;->protectedRead(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LHandlerLifetimesNested;->landing(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m7",
+      "member": "LHandlerLifetimesNested;->throwingJoin(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m6",
+      "member": "LHandlerLifetimesNested;->snapshot(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

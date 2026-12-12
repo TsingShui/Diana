@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "dex-cleanup-results-nested",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "CleanupResultsNested.java",
+    "CleanupResultsNested.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LCleanupResultsNested;->capture(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LCleanupResultsNested;->adapter(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LCleanupResultsNested;->split(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LCleanupResultsNested;->suffix(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

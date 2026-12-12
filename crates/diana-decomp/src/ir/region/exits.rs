@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::ir::{
-    analysis::{ControlFlowFacts, InstructionEffects, SsaVar},
+    analysis::{ControlFlowFacts, InstructionEffects, SsaUseSite, SsaValueGraph, SsaVar},
     BlockId, EdgeKind, InsnArg, InsnType, InstructionTransform, InstructionTree, RegisterArg,
     StatementOrigin, CFG,
 };
@@ -245,6 +245,45 @@ impl<'a> RegionExitAnalysis<'a> {
             handlers,
             terminal_facts: TerminalContinuationFacts::analyze(cfg),
         }
+    }
+
+    /// A terminal expression grafted onto a protected exit is evaluated
+    /// before its lexical finally. Consumers of the result produced by the
+    /// removed normal cleanup copy must stay on the far side of that exit.
+    pub(super) fn with_cleanup_results(
+        mut self,
+        values: &SsaValueGraph,
+        bindings: &BTreeSet<(SsaVar, SsaVar)>,
+    ) -> Self {
+        for &(_, normal) in bindings {
+            let Some(value) = values.value(normal) else {
+                continue;
+            };
+            let Some(position) = value.definition else {
+                continue;
+            };
+            let Some(definition) = self
+                .cfg
+                .block(position.block)
+                .and_then(|b| b.insns.get(position.index))
+            else {
+                continue;
+            };
+            if self.elisions.contains(&StatementOrigin {
+                block: position.block,
+                instruction: definition.id,
+            }) {
+                self.terminal_facts
+                    .preserved_blocks
+                    .extend(value.uses.iter().map(|&site| {
+                        match values.use_site(self.cfg, normal, site) {
+                            Some(SsaUseSite::Phi(phi)) => phi.block,
+                            _ => site.instruction.block,
+                        }
+                    }));
+            }
+        }
+        self
     }
 
     pub(super) fn analyze(&self) -> Result<RegionExitFacts, RegionInvariantError> {
@@ -708,12 +747,12 @@ struct ControlExit {
 }
 
 struct TerminalContinuationFacts {
-    phi_predecessors: BTreeSet<BlockId>,
+    preserved_blocks: BTreeSet<BlockId>,
 }
 
 impl TerminalContinuationFacts {
     fn analyze(cfg: &CFG) -> Self {
-        let phi_predecessors = cfg
+        let preserved_blocks = cfg
             .blocks
             .values()
             .flat_map(|block| &block.insns)
@@ -726,11 +765,11 @@ impl TerminalContinuationFacts {
                     .map(|(predecessor, _)| *predecessor)
             })
             .collect();
-        Self { phi_predecessors }
+        Self { preserved_blocks }
     }
 
     fn preserves(&self, block: BlockId) -> bool {
-        self.phi_predecessors.contains(&block)
+        self.preserved_blocks.contains(&block)
     }
 }
 
@@ -1281,7 +1320,7 @@ mod tests {
         assert!(matches!(continuation, Some(RegionExit::Return(Some(_)))));
 
         let facts = TerminalContinuationFacts {
-            phi_predecessors: BTreeSet::from([BlockId::new(1)]),
+            preserved_blocks: BTreeSet::from([BlockId::new(1)]),
         };
         let continuation = TerminalContinuation::new(
             &cfg,

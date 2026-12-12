@@ -289,3 +289,23 @@ fn fallthrough_supplies_the_exact_compound_guard_of_each_if_occurrence() {
         assert_eq!(domain, expected);
     }
 }
+
+#[test]
+fn a_nested_test_inherits_the_effects_of_earlier_arguments() {
+    let earlier = operation(InsnType::Invoke, vec![literal()]);
+    let test = operation(InsnType::If, vec![value()]);
+    let selected = SemanticExpression::select(
+        SemanticPredicate::Test(test),
+        literal(),
+        SemanticExpression::Literal(LiteralArg::new(7, ArgType::INT)),
+    );
+    let call = operation(InsnType::Invoke, vec![nested(earlier.clone()), selected]);
+    let root = block(vec![SemanticStatementKind::Instruction(call)]);
+    let graph = ValueFlowGraph::build_source(&root, &BTreeSet::new()).unwrap();
+    let uses = &graph.uses[&SsaVar::new(3, 0)];
+    assert_eq!(uses.len(), 1);
+    assert_eq!(
+        graph.evaluation_prefix(&uses[0]),
+        &EffectSummary::direct(&earlier)
+    );
+}

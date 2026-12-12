@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-guard-snapshots",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "GuardSnapshots.java",
+    "GuardSnapshots.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LGuardSnapshots;->route(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LGuardSnapshots;->join(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LGuardSnapshots;->prefix(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "dex-word-lifetimes-control",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "WordLifetimesControl.java",
+    "WordLifetimesControl.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LWordLifetimesControl;->entries(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LWordLifetimesControl;->carried(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m7",
+      "member": "LWordLifetimesControl;->swap(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m8",
+      "member": "LWordLifetimesControl;->words(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LWordLifetimesControl;->implied(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m6",
+      "member": "LWordLifetimesControl;->shortCircuit(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LWordLifetimesControl;->caughtTest(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m5",
+      "member": "LWordLifetimesControl;->oneTest(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

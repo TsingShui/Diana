@@ -1,0 +1,52 @@
+{
+  "commit": [
+    {"id": "normal", "arguments": ["commit", "-1", "1", "0"], "expected": ["3", "2:1/"]},
+    {"id": "zero", "arguments": ["commit", "0", "0", "0"], "expected": ["2", "2:0/"]},
+    {"id": "input-fault", "arguments": ["commit", "-1", "1", "4"], "expected": ["13", "2:1/9:1/"]},
+    {"id": "nested-fault", "arguments": ["commit", "-1", "1", "516"], "expected": ["same-fault", "2:1/9:1/"]},
+    {"id": "wrap", "arguments": ["commit", "2147483647", "1", "0"], "expected": ["-2147483645", "2:1/"]}
+  ],
+  "snapshot": [
+    {"id": "left", "arguments": ["snapshot", "12", "0", "0"], "expected": ["-1", "3:3/4:0/6:-1/"]},
+    {"id": "equal", "arguments": ["snapshot", "1", "1", "0"], "expected": ["-1", "3:3/4:1/6:0/"]},
+    {"id": "right", "arguments": ["snapshot", "4", "3", "0"], "expected": ["16", "3:3/6:5/"]},
+    {"id": "guard-fault", "arguments": ["snapshot", "0", "1", "8"], "expected": ["5", "3:3/7:0/"]},
+    {"id": "arm-fault", "arguments": ["snapshot", "1", "3", "16"], "expected": ["6", "3:3/4:3/7:1/"]},
+    {"id": "changed-y", "arguments": ["snapshot", "0", "1", "64"], "expected": ["-2", "3:3/4:1/6:0/7:0/"]},
+    {"id": "changed-z", "arguments": ["snapshot", "4", "3", "64"], "expected": ["18", "3:3/6:5/7:4/"]},
+    {"id": "nested-fault", "arguments": ["snapshot", "4", "3", "192"], "expected": ["same-fault", "3:3/6:5/7:4/"]}
+  ],
+  "relay": [
+    {"id": "skip", "arguments": ["relay", "0", "0", "2"], "expected": ["2", "2:0/"]},
+    {"id": "update", "arguments": ["relay", "1", "3", "0"], "expected": ["122", "1:3/2:30/"]},
+    {"id": "negative", "arguments": ["relay", "2", "-2", "0"], "expected": ["-78", "1:3/2:-20/"]},
+    {"id": "catch", "arguments": ["relay", "0", "4", "2"], "expected": ["6", "1:3/2:0/"]},
+    {"id": "after-fault", "arguments": ["relay", "2", "-2", "4"], "expected": ["same-fault", "1:3/2:-20/"]}
+  ],
+  "once": [
+    {"id": "take", "arguments": ["once", "1", "1", "0"], "expected": ["-18", "4:0/7:5/"]},
+    {"id": "skip", "arguments": ["once", "3", "0", "16"], "expected": ["-13", "7:3/"]},
+    {"id": "fault", "arguments": ["once", "1", "1", "16"], "expected": ["0", "4:0/"]},
+    {"id": "second-fault", "arguments": ["once", "0", "1", "128"], "expected": ["-1", "4:1/7:7/"]},
+    {"id": "skip-fault", "arguments": ["once", "3", "0", "128"], "expected": ["3", "7:3/"]},
+    {"id": "wrap", "arguments": ["once", "2147483647", "1", "0"], "expected": ["-2", "4:2147483646/7:-3/"]}
+  ],
+  "protectedRead": [
+    {"id": "negative", "arguments": ["protectedRead", "-1", "-1", "0"], "expected": ["-5", "3:-1/4:0/8:-1/9:5/"]},
+    {"id": "call", "arguments": ["protectedRead", "9", "0", "0"], "expected": ["0", "5:0/8:5/9:23/"]},
+    {"id": "skip", "arguments": ["protectedRead", "0", "1", "512"], "expected": ["1", "5:1/"]},
+    {"id": "first-fault", "arguments": ["protectedRead", "-1", "3", "8"], "expected": ["3", "3:-1/10:-1/"]},
+    {"id": "second-fault", "arguments": ["protectedRead", "0", "4", "32"], "expected": ["4", "5:4/10:0/"]},
+    {"id": "late-fault", "arguments": ["protectedRead", "9", "0", "256"], "expected": ["0", "5:0/8:5/10:9/"]},
+    {"id": "handler-fault", "arguments": ["protectedRead", "9", "0", "1536"], "expected": ["same-fault", "5:0/8:5/9:23/10:9/"]}
+  ],
+  "landing": [
+    {"id": "positive", "arguments": ["landing", "1", "3", "0"], "expected": ["4", "4:3/1:1/6:3/7:15/8:14/"]},
+    {"id": "zero", "arguments": ["landing", "1", "0", "16"], "expected": ["4", "1:1/6:0/7:6/8:0/"]},
+    {"id": "other", "arguments": ["landing", "-2", "1", "0"], "expected": ["-2", "5:-2/1:-1/6:1/7:9/8:1/"]},
+    {"id": "early", "arguments": ["landing", "1", "3", "16"], "expected": ["same-fault", "4:3/6:3/7:15/8:3/"]},
+    {"id": "return-fault", "arguments": ["landing", "1", "3", "2"], "expected": ["same-fault", "4:3/1:1/6:3/7:15/8:14/"]},
+    {"id": "nested-fault", "arguments": ["landing", "-2", "1", "96"], "expected": ["same-fault", "5:-2/6:1/"]},
+    {"id": "cleanup-fault", "arguments": ["landing", "0", "1", "128"], "expected": ["same-fault", "4:1/1:0/6:1/7:9/"]}
+  ]
+}

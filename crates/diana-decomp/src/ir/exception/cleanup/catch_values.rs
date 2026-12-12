@@ -51,6 +51,70 @@ pub(super) fn analyze(
     transfers
 }
 
+/// Shared catch entries can select a different register state when the
+/// normal copy throws. Removing a copy also removes its physical capture
+/// point. Keep both versions unless all differing snapshots can be staged.
+pub(super) fn preserves_inputs(
+    cfg: &CFG,
+    values: &SsaValueGraph,
+    handler: &CatchHandler,
+    copies: &BTreeSet<StatementOrigin>,
+    transfers: &[CatchValueTransfer],
+) -> bool {
+    let removed = copies
+        .iter()
+        .map(|site| site.block)
+        .collect::<BTreeSet<_>>();
+    let exceptional = handler
+        .blocks
+        .iter()
+        .chain(&handler.lexical_blocks)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let targets = removed
+        .iter()
+        .flat_map(|&source| cfg.successors_with_kind(source))
+        .filter_map(|&(target, kind)| kind.is_exception().then_some(target))
+        .collect::<BTreeSet<_>>();
+    for target in targets {
+        let Some(body) = cfg.block(target) else {
+            return false;
+        };
+        for phi in body
+            .insns
+            .iter()
+            .take_while(|insn| insn.insn_type == InsnType::Phi)
+            .filter_map(|insn| insn.result.as_ref().and_then(SsaVar::from_reg))
+            .filter_map(|result| values.phi(result))
+        {
+            if values
+                .value(phi.result)
+                .is_some_and(|value| value.uses.is_empty())
+            {
+                continue;
+            }
+            let Some(reference) = phi.inputs.iter().find(|input| {
+                input.edge_kind.is_exception() && exceptional.contains(&input.predecessor)
+            }) else {
+                continue;
+            };
+            let plan = transfers
+                .iter()
+                .find(|transfer| transfer.result == phi.result);
+            for input in &phi.inputs {
+                if input.edge_kind.is_exception()
+                    && removed.contains(&input.predecessor)
+                    && input.value != reference.value
+                    && !plan.is_some_and(|transfer| transfer.replaced.contains(&input.predecessor))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 pub(in crate::ir::exception) fn compose(
     cfg: &CFG,
     values: &SsaValueGraph,

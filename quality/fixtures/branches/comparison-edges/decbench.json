@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-comparison-edges",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "ComparisonEdges.java",
+    "ComparisonEdges.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LComparisonEdges;->exclusive(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LComparisonEdges;->changed(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LComparisonEdges;->multiple(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

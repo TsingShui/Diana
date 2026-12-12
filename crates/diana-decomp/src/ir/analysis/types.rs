@@ -203,6 +203,9 @@ pub struct SourceTypeEnvironment {
     // Source allocation numbers its variables contiguously. Later passes can
     // bind additional identities, including sparse IDs from a caller.
     allocated: Box<[Option<ArgType>]>,
+    // A method input can share its slot with loop-carried definitions.
+    // Those later definitions cannot narrow the incoming value.
+    entry_variables: smallvec::SmallVec<[u32; 4]>,
     additional: BTreeMap<u32, ArgType>,
 }
 
@@ -227,12 +230,16 @@ impl SourceTypeEnvironment {
         let mut source_types = vec![None::<(ArgType, SsaVar)>; variables.next_id() as usize];
         // Assignments and all three inputs have unique, increasing SSA keys.
         // A missing row in one source has no bearing on either of the others.
+        let mut entry_variables = smallvec::SmallVec::<[u32; 4]>::new();
         let mut observations = values.values().peekable();
         let mut inferred_types = ssa.types.iter().peekable();
         let mut constants = constants.iter().peekable();
         for &(value, variable) in variables.assignments() {
-            let observed = next_ssa_row(&mut observations, value, |fact| fact.variable)
-                .map(|fact| &fact.observed_types);
+            let observation = next_ssa_row(&mut observations, value, |fact| fact.variable);
+            if observation.is_some_and(|fact| fact.definition.is_none()) {
+                entry_variables.push(variable);
+            }
+            let observed = observation.map(|fact| &fact.observed_types);
             let inferred = next_ssa_row(&mut inferred_types, value, |row| row.0).map(|(_, ty)| ty);
             let constant = next_ssa_row(&mut constants, value, |&(key, _)| *key)
                 .and_then(|(_, arg)| arg.literal_value());
@@ -275,8 +282,10 @@ impl SourceTypeEnvironment {
                 *slot = Some((ty, value));
             }
         }
+        entry_variables.sort_unstable();
         Ok(Self {
             ssa,
+            entry_variables,
             allocated: source_types
                 .into_iter()
                 .map(|state| state.map(|(ty, _)| ty))
@@ -379,8 +388,15 @@ impl SourceTypeEnvironment {
         Ok(())
     }
 
+    pub(crate) fn has_entry_value(&self, variable: u32) -> bool {
+        self.entry_variables.binary_search(&variable).is_ok()
+    }
+
     pub(crate) fn refine_booleans(&mut self, variables: impl IntoIterator<Item = u32>) {
         for variable in variables {
+            if self.has_entry_value(variable) {
+                continue;
+            }
             let ty = match self.allocated.get_mut(variable as usize) {
                 Some(slot) => slot.as_mut(),
                 None => self.additional.get_mut(&variable),

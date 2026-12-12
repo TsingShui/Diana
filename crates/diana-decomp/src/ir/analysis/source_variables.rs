@@ -28,18 +28,18 @@ mod phi;
 mod predicate_snapshots;
 mod switch_entry_copies;
 
-use interference::{ClassInterference, InterferenceGraph, SsaLiveness};
+use interference::{ClassInterference, CopyLiveness, InterferenceGraph, SsaLiveness};
 use lexical_exits::LexicalExitLowering;
 use phi::{
     CleanupCatches, ExceptionalCopyPlacement, PhiCopies, PhiLowering, PhiTypeAnalysis,
-    SemanticSsaValues,
+    SemanticSsaValues, StatementDefinitions,
 };
 
 pub struct SourceVariableAllocation {
     variables: CodeVariables,
     liveness: SsaLiveness,
     required_phis: BTreeSet<SsaVar>,
-    statement_definitions: BTreeSet<SsaVar>,
+    statement_definitions: StatementDefinitions,
     cleanup_catches: CleanupCatches,
     contractions: ControlContractions,
     phi_types: BTreeMap<SsaVar, crate::ir::ArgType>,
@@ -86,7 +86,7 @@ impl SourceVariableAllocation {
         let cleanup_catches = CleanupCatches::resolve(cfg, root, regions);
         let required_phis =
             semantic_values.required(cfg, values, constants, &contractions, &cleanup_catches)?;
-        let (mut retained, statement_definitions) = semantic_values.into_retained_and_definitions();
+        let (mut retained, statement_definitions, replayed) = semantic_values.into_storage();
         let mut cleanup_values = regions
             .cleanup_value_bindings()
             .iter()
@@ -106,9 +106,20 @@ impl SourceVariableAllocation {
         retained.extend(required_phis.iter().copied());
         retained.extend(cleanup_values.iter().copied());
         retained.extend(cleanup_catches.inputs(&required_phis));
-        let edge_arguments =
-            edge_arguments::ContractedEdgeArguments::new(cfg, values, constants, &contractions);
+        let edge_arguments = edge_arguments::ContractedEdgeArguments::new(
+            cfg,
+            values,
+            constants,
+            &contractions,
+            &statement_definitions.values,
+        );
         let inputs = SourceInputs::of(cfg);
+        // A parameter used only as a Phi operand has no defining statement
+        // and no direct semantic use. Its live range still constrains a
+        // catch copy placed before the throwing instruction.
+        if !required_phis.is_empty() {
+            retained.extend(inputs.iter().copied());
+        }
         let candidates = CoalescingCandidates::collect(
             cfg,
             values,
@@ -123,7 +134,7 @@ impl SourceVariableAllocation {
         let undeclared = |value: SsaVar| values.value(value).is_none() && !inputs.contains(&value);
         let has_unowned = retained
             .iter()
-            .chain(&statement_definitions)
+            .chain(&statement_definitions.values)
             .copied()
             .any(undeclared)
             || candidates
@@ -150,23 +161,47 @@ impl SourceVariableAllocation {
             retained.iter().copied().collect()
         };
         let liveness = SsaLiveness::from_names(cfg, live_names)?;
-        let mut interference = InterferenceGraph::build(
-            cfg,
-            root,
-            &liveness,
-            &retained,
-            &required_phis,
-            groups,
-            flow,
-        )?;
-        interference.add_exceptional_edge_interference(
+        let mut interference = InterferenceGraph::for_groups(groups);
+        let exceptional = interference.add_exceptional_edge_interference(
             cfg,
             &liveness,
             &retained,
             &edge_arguments,
+            regions,
         )?;
-        let phi_types =
-            PhiTypeAnalysis::solve(cfg, &required_phis, values, types, constants, hierarchy)?;
+        let resolver = phi::SsaCopyResolver::new(cfg, values, &statement_definitions.values);
+        let copies = CopyLiveness {
+            cfg,
+            statements: &statement_definitions.values,
+            inputs: &inputs,
+            constant_input: &|input| {
+                resolver
+                    .resolve(input.clone())
+                    .as_register()
+                    .and_then(SsaVar::from_reg)
+                    .and_then(|value| PhiCopies::canonical_constant(constants, value))
+                    .is_some()
+            },
+            defined_on_entry: &|value, block| {
+                values
+                    .phi(value)
+                    .is_some_and(|phi| regions.semantic_dominates(phi.block, block))
+            },
+            replayed,
+            exceptional,
+        };
+        let interference =
+            interference.build(root, &liveness, &retained, &required_phis, &copies, flow)?;
+        drop(copies);
+        let phi_types = PhiTypeAnalysis::solve(
+            cfg,
+            &required_phis,
+            &statement_definitions.values,
+            values,
+            types,
+            constants,
+            hierarchy,
+        )?;
         let variables = if has_unowned || !candidates.0.is_empty() {
             let exception_types = CatchVariableTypes::collect(root, hierarchy, SsaVar::from_reg);
             let mut coalescer = SourceClassCoalescer::new(
@@ -230,7 +265,7 @@ impl SourceVariableAllocation {
             &self.variables,
             &self.cleanup_catches,
             &self.required_phis,
-            &self.statement_definitions,
+            &self.statement_definitions.values,
             method.state().values(),
             method.state().constants(),
             &self.phi_types,
@@ -853,10 +888,13 @@ impl SourceAnnotation {
                 SsaVar::from_reg(register).and_then(|value| variables.variable_of(value))
             });
             if let SemanticNode::BasicBlock(block) = node {
-                block.statements.retain(|statement| {
+                // Keep the occurrence until normal copies are placed. A
+                // coalesced move can be the last instruction of one arm
+                // and the other arm may retain a real assignment here.
+                needs_control_rewrite |= block.statements.iter().any(|statement| {
                     statement
                         .instruction_ref()
-                        .is_none_or(|op| !Self::is_identity_copy(op))
+                        .is_some_and(Self::is_identity_copy)
                 });
             }
         });

@@ -130,6 +130,7 @@ impl<'a> RegionGraphBuilder<'a> {
             &cleanup_representatives,
             &exception_handlers,
         )
+        .with_cleanup_results(self.values, &analysis.cleanup_value_bindings)
         .analyze()?;
         let mut edge_leaves = BTreeMap::new();
         for (index, resolved) in exits.leaves.iter().enumerate() {

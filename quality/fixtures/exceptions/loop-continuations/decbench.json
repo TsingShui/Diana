@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "dex-loop-continuations",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "LoopContinuations.java",
+    "LoopContinuations.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LLoopContinuations;->rejoin(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LLoopContinuations;->previous(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LLoopContinuations;->integer(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

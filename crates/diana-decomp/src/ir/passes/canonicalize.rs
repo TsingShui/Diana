@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ir::{Block, BlockId, EdgeKind, InsnType, CFG};
+use crate::ir::{ArgType, Block, BlockId, EdgeKind, IfOp, InsnArg, InsnNode, InsnType, CFG};
 
 use super::{Pass, PassResult};
 
@@ -89,6 +89,16 @@ impl CanonicalTerminator {
             }) {
                 continue;
             }
+            if let Some(outcome) = Self::forced_test(cfg, body) {
+                if let Some(&(target, _)) = cfg
+                    .successors_with_kind(block)
+                    .iter()
+                    .find(|(_, kind)| *kind == outcome)
+                {
+                    reductions.push((block, target));
+                    continue;
+                }
+            }
             let mut targets = cfg.normal_successors(block);
             if let Some(target) = targets.next() {
                 if targets.all(|other| other == target) {
@@ -125,6 +135,142 @@ impl CanonicalTerminator {
             }
         }
         Ok(!reductions.is_empty())
+    }
+
+    /// Follow a short, single-entry chain of tests and local moves. A
+    /// prior condition constrains the same words until either is written.
+    /// Drop the impossible edge before it becomes a spurious Phi input.
+    fn forced_test(cfg: &CFG, block: &Block) -> Option<EdgeKind> {
+        let (current, x, y) = Self::comparison(block.terminator()?)?;
+        let mut cursor = block;
+        // This is local canonicalization, not a second data-flow pass.
+        // Charge empty blocks too, including cycles in malformed input.
+        let mut remaining = 32usize;
+        while cursor.id != cfg.entry {
+            let &[(predecessor, incoming)] = cfg.predecessors_with_kind(cursor.id) else {
+                break;
+            };
+            if incoming.is_exception() {
+                break;
+            }
+            remaining = remaining.checked_sub(cursor.insns.len().max(1))?;
+            for insn in &cursor.insns {
+                if !matches!(
+                    insn.insn_type,
+                    InsnType::If
+                        | InsnType::Goto
+                        | InsnType::Const
+                        | InsnType::Move
+                        | InsnType::Nop
+                ) || insn.payload.unavailable.is_some()
+                    || insn.payload.compound_target.is_some()
+                    || insn
+                        .args
+                        .iter()
+                        .any(|arg| matches!(arg, InsnArg::Wrapped(_)))
+                {
+                    return None;
+                }
+                if let Some(result) = &insn.result {
+                    if [x, y]
+                        .into_iter()
+                        .filter_map(InsnArg::as_register)
+                        .any(|operand| {
+                            result.reg_num == operand.reg_num
+                                || ((!result.ty.is_known() || result.ty.is_wide())
+                                    && result.reg_num.checked_add(1) == Some(operand.reg_num))
+                        })
+                    {
+                        return None;
+                    }
+                }
+            }
+            cursor = cfg.block(predecessor)?;
+            if let Some(outcome) = cursor
+                .terminator()
+                .and_then(|previous| Self::implied(previous, incoming, current, x, y))
+            {
+                return Some(outcome);
+            }
+        }
+        None
+    }
+
+    fn implied(
+        previous: &InsnNode,
+        incoming: EdgeKind,
+        current: IfOp,
+        x: &InsnArg,
+        y: &InsnArg,
+    ) -> Option<EdgeKind> {
+        let (prior, a, b) = Self::comparison(previous)?;
+        let reversed = if Self::same_operand(a, x) && Self::same_operand(b, y) {
+            false
+        } else if Self::same_operand(a, y) && Self::same_operand(b, x) {
+            true
+        } else {
+            return None;
+        };
+        let known = match incoming {
+            EdgeKind::True => prior,
+            EdgeKind::False => prior.invert(),
+            _ => return None,
+        };
+        let mut answers = [
+            std::cmp::Ordering::Less,
+            std::cmp::Ordering::Equal,
+            std::cmp::Ordering::Greater,
+        ]
+        .into_iter()
+        .filter(|&order| Self::matches(known, order))
+        .map(|order| Self::matches(current, if reversed { order.reverse() } else { order }));
+        let answer = answers.next()?;
+        answers.all(|value| value == answer).then_some(if answer {
+            EdgeKind::True
+        } else {
+            EdgeKind::False
+        })
+    }
+
+    fn comparison(test: &InsnNode) -> Option<(IfOp, &InsnArg, &InsnArg)> {
+        let [a, b] = test.args.as_slice() else {
+            return None;
+        };
+        if test.insn_type != InsnType::If
+            || test.payload.unavailable.is_some()
+            || test.payload.compound_target.is_some()
+            || test.result.is_some()
+            || ![a, b].into_iter().all(|operand| {
+                matches!(operand, InsnArg::Reg(_) | InsnArg::Lit(_))
+                    && operand
+                        .declared_type()
+                        .is_some_and(|ty| ty == &ArgType::INT || ty == &ArgType::equality_operand())
+            })
+        {
+            return None;
+        }
+        Some((test.payload.if_op?, a, b))
+    }
+
+    fn same_operand(left: &InsnArg, right: &InsnArg) -> bool {
+        match (left, right) {
+            (InsnArg::Reg(left), InsnArg::Reg(right)) => {
+                left.reg_num == right.reg_num && left.ssa_version == right.ssa_version
+            }
+            (InsnArg::Lit(left), InsnArg::Lit(right)) => left.value == right.value,
+            _ => false,
+        }
+    }
+
+    fn matches(test: IfOp, order: std::cmp::Ordering) -> bool {
+        match test {
+            IfOp::Lt => order.is_lt(),
+            IfOp::Le => order.is_le(),
+            IfOp::Eq => order.is_eq(),
+            IfOp::Ne => order.is_ne(),
+            IfOp::Gt => order.is_gt(),
+            IfOp::Ge => order.is_ge(),
+        }
     }
 }
 
@@ -347,6 +493,46 @@ impl GraphEdit {
 mod tests {
     use super::*;
     use crate::ir::{Block, InsnNode};
+
+    #[test]
+    fn a_repeated_comparison_needs_unchanged_words_on_one_entry_path() {
+        let first = BlockId::new(0);
+        let middle = BlockId::new(1);
+        let last = BlockId::new(2);
+        let word = |n| InsnArg::reg(n, ArgType::INT);
+        let prove = |write, edge, additional| {
+            let mut cfg = CFG::new("repeated");
+            let mut a = Block::new(first);
+            a.push(InsnNode::if_cmp(IfOp::Lt, word(1), word(2), 1));
+            let mut b = Block::new(middle);
+            b.push(write);
+            b.push(InsnNode::if_cmp(IfOp::Eq, word(2), word(3), 2));
+            let mut c = Block::new(last);
+            c.push(InsnNode::if_cmp(IfOp::Le, word(2), word(1), 3));
+            for block in [a, b, c] {
+                cfg.add_block(block);
+            }
+            cfg.entry = first;
+            cfg.add_edge(first, middle, edge);
+            cfg.add_edge(middle, last, EdgeKind::False);
+            if additional {
+                cfg.add_edge(first, last, EdgeKind::False);
+            }
+            CanonicalTerminator::forced_test(&cfg, cfg.block(last).unwrap())
+        };
+        let set = |n| InsnNode::const_value(crate::ir::RegisterArg::new(n, ArgType::INT), 1);
+        assert_eq!(prove(set(3), EdgeKind::True, false), Some(EdgeKind::False));
+        assert_eq!(prove(set(0), EdgeKind::False, false), Some(EdgeKind::True));
+        assert_eq!(prove(set(1), EdgeKind::True, false), None);
+        let wide = InsnNode::const_wide(crate::ir::RegisterArg::new(0, ArgType::LONG), 0);
+        assert_eq!(prove(wide, EdgeKind::True, false), None);
+        assert_eq!(prove(set(3), EdgeKind::True, true), None);
+        assert_eq!(prove(set(3), EdgeKind::Exception, false), None);
+        assert_eq!(
+            prove(InsnNode::unavailable("gap"), EdgeKind::True, false),
+            None
+        );
+    }
 
     #[test]
     fn keeps_a_loop_header_with_multiple_predecessors() {

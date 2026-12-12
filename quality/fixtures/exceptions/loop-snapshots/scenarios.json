@@ -1,0 +1,18 @@
+{
+  "restore": [
+    {"id": "positive", "arguments": ["restore", "2", "4", "0"], "expected": ["0", ""]},
+    {"id": "negative", "arguments": ["restore", "-3", "2", "0"], "expected": ["5", "11:-3/11:-3/11:-3/"]},
+    {"id": "caught", "arguments": ["restore", "-4", "8", "2048"], "expected": ["1", "11:-4/11:-4/11:-4/"]},
+    {"id": "zero", "arguments": ["restore", "0", "-1", "0"], "expected": ["0", ""]},
+    {"id": "min", "arguments": ["restore", "-2147483648", "1", "2048"], "expected": ["1", "11:-2147483648/11:-2147483648/11:-2147483648/"]}
+  ],
+  "rotate": [
+    {"id": "no-arm", "arguments": ["rotate", "-1", "4", "0"], "expected": ["-4", "6:-1/6:-1/6:-1/"]},
+    {"id": "normal", "arguments": ["rotate", "-3", "2", "0"], "expected": ["5", "11:-3/6:-3/11:-3/6:-3/11:-3/6:-3/"]},
+    {"id": "caught", "arguments": ["rotate", "-2", "3", "2048"], "expected": ["-1", "11:-2/5:-2/6:-2/11:-2/5:-2/6:-2/11:-2/5:-2/6:-2/"]},
+    {"id": "nested", "arguments": ["rotate", "-2", "8", "2080"], "expected": ["same-fault", "11:-2/5:-2/"]},
+    {"id": "after", "arguments": ["rotate", "-3", "1", "64"], "expected": ["same-fault", "11:-3/6:-3/"]},
+    {"id": "both", "arguments": ["rotate", "-4", "7", "2112"], "expected": ["same-fault", "11:-4/5:-4/6:-4/"]},
+    {"id": "overflow", "arguments": ["rotate", "-2147483648", "3", "2048"], "expected": ["2147483637", "11:-2147483648/5:-2147483648/6:-2147483648/11:-2147483648/5:-2147483648/6:-2147483648/11:-2147483648/5:-2147483648/6:-2147483648/"]}
+  ]
+}

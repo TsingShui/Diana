@@ -591,6 +591,9 @@ impl<'a> BooleanValueAnalysis<'a> {
             .iter()
             .filter(|(variable, definitions)| {
                 self.result_types.get(*variable) == Some(&ArgType::INT)
+                    && !self
+                        .types
+                        .is_some_and(|types| types.has_entry_value(**variable))
                     && !self.value_uses.contains(*variable)
                     && !definitions.is_empty()
                     && definitions.iter().all(|definition| definition.valid)

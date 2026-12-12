@@ -1,0 +1,42 @@
+{
+  "oldWord": [
+    {"id": "all", "arguments": ["oldWord", "0", "0", "0"], "expected": ["-129", "5:0/6:-1/7:8/11:31/8:8/13:63/"]},
+    {"id": "one", "arguments": ["oldWord", "1", "1", "0"], "expected": ["-11", "7:1/11:10/8:1/13:1/"]},
+    {"id": "two", "arguments": ["oldWord", "2", "2", "0"], "expected": ["-31", "8:2/13:12/"]},
+    {"id": "default", "arguments": ["oldWord", "-1", "3", "0"], "expected": ["-19", "13:3/"]},
+    {"id": "stop", "arguments": ["oldWord", "-4", "1", "0"], "expected": ["-11", "7:-4/11:-5/"]},
+    {"id": "first", "arguments": ["oldWord", "0", "0", "64"], "expected": ["same-fault", "5:0/6:-1/"]},
+    {"id": "second", "arguments": ["oldWord", "1", "1", "2048"], "expected": ["same-fault", "7:1/11:10/"]},
+    {"id": "tail", "arguments": ["oldWord", "5", "0", "8192"], "expected": ["same-fault", "5:0/6:-1/7:13/11:46/8:13/13:1/"]},
+    {"id": "overflow", "arguments": ["oldWord", "2147483647", "4", "0"], "expected": ["5", "5:4/6:-1/7:-2147483629/11:-2147483584/8:-2147483629/13:1/"]}
+  ],
+  "rotate": [
+    {"id": "zero", "arguments": ["rotate", "0", "0", "0"], "expected": ["10", "3:0/4:0/8:0/1:3/"]},
+    {"id": "direct", "arguments": ["rotate", "1", "1", "0"], "expected": ["4", "4:0/8:0/1:1/"]},
+    {"id": "two", "arguments": ["rotate", "2", "0", "0"], "expected": ["7", "4:2/1:2/"]},
+    {"id": "default", "arguments": ["rotate", "3", "0", "0"], "expected": ["10", "1:3/"]},
+    {"id": "break", "arguments": ["rotate", "5", "3", "0"], "expected": ["16", "1:5/"]},
+    {"id": "negative", "arguments": ["rotate", "-3", "4", "0"], "expected": ["-8", "4:0/1:-3/"]},
+    {"id": "first", "arguments": ["rotate", "0", "2", "8"], "expected": ["same-fault", "3:0/"]},
+    {"id": "tail", "arguments": ["rotate", "0", "2", "256"], "expected": ["same-fault", "3:0/4:0/8:0/"]},
+    {"id": "last", "arguments": ["rotate", "1", "1", "2"], "expected": ["same-fault", "4:0/8:0/1:1/"]}
+  ],
+  "beforeUpdate": [
+    {"id": "break", "arguments": ["beforeUpdate", "0", "0", "0"], "expected": ["1", "4:1/1:0/"]},
+    {"id": "through", "arguments": ["beforeUpdate", "9", "0", "0"], "expected": ["46", "4:1/5:3/8:1/1:15/"]},
+    {"id": "case-1", "arguments": ["beforeUpdate", "2", "1", "0"], "expected": ["49", "5:3/8:1/1:16/"]},
+    {"id": "case-2", "arguments": ["beforeUpdate", "3", "2", "0"], "expected": ["52", "5:3/8:1/1:17/"]},
+    {"id": "tail", "arguments": ["beforeUpdate", "-2", "3", "0"], "expected": ["10", "8:1/1:3/"]},
+    {"id": "first", "arguments": ["beforeUpdate", "1", "0", "16"], "expected": ["same-fault", "4:1/"]},
+    {"id": "after", "arguments": ["beforeUpdate", "9", "0", "32"], "expected": ["same-fault", "4:1/5:3/"]}
+  ],
+  "nestedJoin": [
+    {"id": "zero", "arguments": ["nestedJoin", "0", "0", "0"], "expected": ["206", "1:0/2:0/7:3/11:-1/12:7/7:3/7:3/11:-1/12:7/5:49/6:16/"]},
+    {"id": "continue", "arguments": ["nestedJoin", "1", "0", "0"], "expected": ["17", "1:0/7:3/11:-1/12:7/7:3/5:2/6:0/"]},
+    {"id": "default", "arguments": ["nestedJoin", "2", "1", "0"], "expected": ["224", "1:1/7:3/11:-1/12:7/7:3/7:3/11:-1/12:7/5:52/6:19/"]},
+    {"id": "early", "arguments": ["nestedJoin", "0", "1", "4"], "expected": ["same-fault", "1:1/2:1/"]},
+    {"id": "handler", "arguments": ["nestedJoin", "0", "0", "128"], "expected": ["17", "1:0/2:0/7:3/7:3/7:3/5:2/6:0/"]},
+    {"id": "late-handler", "arguments": ["nestedJoin", "2", "1", "4096"], "expected": ["131", "1:1/7:3/11:-1/12:7/7:3/7:3/11:-1/12:7/5:21/6:19/"]},
+    {"id": "tail", "arguments": ["nestedJoin", "3", "-1", "32"], "expected": ["same-fault", "1:-1/7:3/7:3/11:-1/12:7/7:3/5:-17/"]}
+  ]
+}

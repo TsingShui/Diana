@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::analysis::ControlFlowFacts;
 use crate::ir::exception::{CatchHandler, CleanupProofOutcome, ExceptionAnalysis, HandlerKind};
-use crate::ir::{Block, BlockId, StatementOrigin, CFG};
+use crate::ir::{Block, BlockId, InsnType, StatementOrigin, CFG};
 
 use super::{CatchRegion, RegionId, RegionInvariantError, RegionKind, RegionPlacement, RegionTree};
 
@@ -386,6 +386,40 @@ impl<'a> TryRegionEnvelopeAnalysis<'a> {
         if !blocks.contains(&entry) {
             rejected.push(TryEnvelopeRejection::EntryOutsideProtection(entry));
         }
+        // A catch that covers an implicit rethrow has to surround the
+        // inner try as well as its finally. Closing over that try can
+        // include its lexical prefix. Do not promote an ordinary handler
+        // to a surrounding loop header: its catch may rejoin the loop.
+        let captures_rethrow =
+            source.blocks.iter().any(|&block| {
+                self.source_cfg
+                    .block(block)
+                    .and_then(Block::terminator)
+                    .is_some_and(|terminal| {
+                        terminal.insn_type == InsnType::Throw
+                            && self
+                                .analysis
+                                .elided_instructions
+                                .contains(&StatementOrigin {
+                                    block,
+                                    instruction: terminal.id,
+                                })
+                            && self.source_cfg.successors_with_kind(block).iter().any(
+                                |(target, kind)| kind.is_exception() && handlers.contains(target),
+                            )
+                    })
+            });
+        let entry = if captures_rethrow {
+            blocks.iter().copied().fold(entry, |current, block| {
+                if self.facts.semantic_dominators().dominates(block, current) {
+                    block
+                } else {
+                    current
+                }
+            })
+        } else {
+            entry
+        };
         let external = self.external_entries(entry, &blocks);
         if !external.is_empty() {
             rejected.push(TryEnvelopeRejection::ExternalEntries(external));
@@ -405,13 +439,37 @@ impl<'a> TryRegionEnvelopeAnalysis<'a> {
     }
 
     fn range_entry(&self, source: &crate::ir::exception::TryRegion) -> Option<BlockId> {
-        let entry = self.source_cfg.block_ids().into_iter().find(|block| {
-            self.source_cfg
-                .block(*block)
-                .is_some_and(|block| block.offset == source.start_offset)
-        })?;
-        let entry = self.representatives.get(&entry).copied().unwrap_or(entry);
-        self.cfg.block(entry).map(|_| entry)
+        let live = |id| {
+            let entry = self.representatives.get(&id).copied().unwrap_or(id);
+            self.cfg.block(entry).map(|_| entry)
+        };
+        if let Some(entry) = self
+            .source_cfg
+            .blocks_iter()
+            .find(|block| block.offset == source.start_offset)
+            .and_then(|block| live(block.id))
+        {
+            return Some(entry);
+        }
+        // A proven branch can remove the first instruction of a try
+        // without removing its other entries. Seed lexical_entry from
+        // a surviving member of that exact protected range. The common
+        // dominator and the usual envelope checks still cover every arm.
+        let range = (source.start_offset, source.end_offset);
+        source
+            .blocks
+            .iter()
+            .filter_map(|&id| {
+                let body = self.source_cfg.block(id)?;
+                if !self.source_cfg.exception_coverage(id).contains(&range)
+                    || !(range.0..range.1).contains(&body.offset)
+                {
+                    return None;
+                }
+                Some((body.offset, live(id)?))
+            })
+            .min()
+            .map(|(_, id)| id)
     }
 
     /// DEX protects only instructions that can throw, so the encoded range may

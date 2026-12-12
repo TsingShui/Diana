@@ -1,0 +1,10 @@
+{
+  "evaluate": [
+    {"id": "take", "arguments": ["evaluate", "4", "-1", "0"], "expected": ["-38", "5:-1/"]},
+    {"id": "rotate", "arguments": ["evaluate", "3", "0", "0"], "expected": ["192", "6:3/"]},
+    {"id": "other-tag-skipped", "arguments": ["evaluate", "-2", "-1", "64"], "expected": ["-44", "5:-1/"]},
+    {"id": "take-fault", "arguments": ["evaluate", "3", "-1", "32"], "expected": ["43", "5:-1/"]},
+    {"id": "rotate-fault", "arguments": ["evaluate", "4", "7", "64"], "expected": ["123", "6:4/"]},
+    {"id": "wrap", "arguments": ["evaluate", "2147483647", "4", "0"], "expected": ["-56", "6:2147483647/"]}
+  ]
+}

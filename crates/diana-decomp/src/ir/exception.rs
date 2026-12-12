@@ -1034,7 +1034,12 @@ impl<'a> ExceptionRegions<'a> {
                 .collect(),
         );
         self.close_handler_entry_prefixes(&handler_stack, ownership, &mut protected_blocks);
-        self.close_transparent_reentries(&handler_stack, &handler_blocks, &mut protected_blocks);
+        self.close_transparent_reentries(
+            &handler_stack,
+            &handler_blocks,
+            &handlers,
+            &mut protected_blocks,
+        );
         self.synthetic_closure.expand(&mut protected_blocks);
         let normal_exit_blocks = protected_blocks
             .iter()
@@ -1113,12 +1118,27 @@ impl<'a> ExceptionRegions<'a> {
         &self,
         handlers: &ClauseKey,
         handler_blocks: &BTreeSet<BlockId>,
+        catches: &[CatchHandler],
         protected: &mut BTreeSet<BlockId>,
     ) {
         let paths = NormalPathClosure::new(self.cfg, &self.normal_predecessors);
-        let reentries = paths.reentries(protected, &|block| {
+        let mut reentries = paths.reentries(protected, &|block| {
             !handler_blocks.contains(&block) && self.block_is_transparent(block, handlers)
         });
+        // An adapter can jump directly into a non-throwing path back to
+        // protection. It has no independent handler body to anchor a jump
+        // into the try. Both outcomes must execute the shared updates
+        // before the next iteration.
+        let mut pending = catches
+            .iter()
+            .flat_map(|handler| &handler.adapter_blocks)
+            .flat_map(|&block| self.cfg.normal_successors(block))
+            .collect::<Vec<_>>();
+        while let Some(block) = pending.pop() {
+            if reentries.remove(&block) {
+                pending.extend(self.cfg.normal_successors(block));
+            }
+        }
         protected.extend(reentries);
     }
 

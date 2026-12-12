@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "dex-switch-continuations",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "SwitchContinuations.java",
+    "SwitchContinuations.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LSwitchContinuations;->oldWord(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LSwitchContinuations;->rotate(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LSwitchContinuations;->beforeUpdate(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LSwitchContinuations;->nestedJoin(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

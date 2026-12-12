@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "dex-handler-lifetimes",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "HandlerLifetimes.java",
+    "HandlerLifetimes.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LHandlerLifetimes;->commit(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m6",
+      "member": "LHandlerLifetimes;->snapshot(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m5",
+      "member": "LHandlerLifetimes;->relay(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LHandlerLifetimes;->once(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LHandlerLifetimes;->protectedRead(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LHandlerLifetimes;->landing(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

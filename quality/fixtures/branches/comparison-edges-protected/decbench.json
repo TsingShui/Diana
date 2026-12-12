@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "dex-comparison-edges-protected",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "ComparisonEdgesProtected.java",
+    "ComparisonEdgesProtected.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m4",
+      "member": "LComparisonEdgesProtected;->unequal(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m3",
+      "member": "LComparisonEdgesProtected;->swapped(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m0",
+      "member": "LComparisonEdgesProtected;->handler(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LComparisonEdgesProtected;->repeated(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

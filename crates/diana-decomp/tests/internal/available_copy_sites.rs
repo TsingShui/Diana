@@ -54,7 +54,7 @@ fn available_copies_distinguish_merge_backedge_throw_and_exit_sites() {
             &variables,
             &normal,
             &exceptional,
-            &BTreeSet::new(),
+            &StatementDefinitions::default(),
         )
         .unwrap();
         // The first pass through the join sees seven on both arms. Later
@@ -88,7 +88,10 @@ fn an_unused_copy_query_preserves_materialized_register_errors() {
         &CodeVariables::from_singletons(&SsaValueGraph::default(), &[]),
         &BTreeMap::new(),
         &BTreeMap::new(),
-        &BTreeSet::from([id]),
+        &StatementDefinitions {
+            values: BTreeSet::from([id]),
+            ..Default::default()
+        },
     );
     assert!(matches!(outcome, Err(SourceVariableError::MissingCodeVariable(value)) if value == id));
 }

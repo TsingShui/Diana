@@ -1,0 +1,39 @@
+{
+  "unequal": [
+    {"id": "less", "arguments": ["unequal", "5", "4", "0"], "expected": ["118", "6:0/14:1/9:17/15:-58/"]},
+    {"id": "equal", "arguments": ["unequal", "0", "6", "0"], "expected": ["32", "6:0/14:6/9:32/15:-106/"]},
+    {"id": "greater", "arguments": ["unequal", "0", "7", "0"], "expected": ["7", "6:0/9:7/15:-31/"]},
+    {"id": "both", "arguments": ["unequal", "6", "13", "0"], "expected": ["137", "6:0/9:11/15:-45/"]},
+    {"id": "unreachable", "arguments": ["unequal", "5", "4", "65536"], "expected": ["118", "6:0/14:1/9:17/15:-58/"]},
+    {"id": "initial", "arguments": ["unequal", "1", "2", "64"], "expected": ["same-fault", "6:0/9:3/15:-20/"]},
+    {"id": "body", "arguments": ["unequal", "1", "2", "16384"], "expected": ["same-fault", "6:0/14:3/9:3/15:-20/"]},
+    {"id": "cleanup", "arguments": ["unequal", "1", "2", "512"], "expected": ["same-fault", "6:0/14:3/9:23/"]},
+    {"id": "both-fault", "arguments": ["unequal", "1", "2", "32832"], "expected": ["same-fault", "6:0/9:3/15:-20/"]}
+  ],
+  "swapped": [
+    {"id": "positive", "arguments": ["swapped", "4", "1", "0"], "expected": ["0", "4:1/12:4/5:0/11:-4/"]},
+    {"id": "other", "arguments": ["swapped", "-32", "-3", "0"], "expected": ["-33", "4:-3/5:0/11:-8/"]},
+    {"id": "negative", "arguments": ["swapped", "-5", "-1", "0"], "expected": ["0", "4:-1/12:-5/5:0/11:-6/"]},
+    {"id": "dead-fault", "arguments": ["swapped", "-32", "-3", "512"], "expected": ["-33", "4:-3/5:0/11:-8/"]},
+    {"id": "entry", "arguments": ["swapped", "-2", "1", "16"], "expected": ["same-fault", "4:1/5:0/11:-4/"]},
+    {"id": "exit", "arguments": ["swapped", "1", "2", "4096"], "expected": ["same-fault", "4:2/12:1/5:0/11:-3/"]},
+    {"id": "cleanup", "arguments": ["swapped", "5", "6", "2048"], "expected": ["same-fault", "4:6/12:5/5:0/11:1/"]}
+  ],
+  "handler": [
+    {"id": "first", "arguments": ["handler", "0", "0", "0"], "expected": ["76", "3:0/9:2/"]},
+    {"id": "second", "arguments": ["handler", "-2", "3", "0"], "expected": ["-23", "8:-2/9:2/"]},
+    {"id": "first-fault", "arguments": ["handler", "0", "1", "8"], "expected": ["8", "3:0/10:2/11:1/"]},
+    {"id": "second-fault", "arguments": ["handler", "-2", "3", "256"], "expected": ["-56", "8:-2/10:0/11:3/"]},
+    {"id": "after", "arguments": ["handler", "5", "4", "512"], "expected": ["199", "3:0/9:7/10:7/11:4/"]},
+    {"id": "after-other", "arguments": ["handler", "-2", "4", "512"], "expected": ["-46", "8:-2/9:2/10:2/11:4/"]},
+    {"id": "catch", "arguments": ["handler", "1", "2", "2560"], "expected": ["same-fault", "3:0/9:3/10:3/11:2/"]}
+  ],
+  "repeated": [
+    {"id": "double", "arguments": ["repeated", "4", "-5", "0"], "expected": ["-19", "12:4/"]},
+    {"id": "skip", "arguments": ["repeated", "0", "1", "0"], "expected": ["12", "12:0/"]},
+    {"id": "marked", "arguments": ["repeated", "1", "1", "0"], "expected": ["4", "8:1/12:1/"]},
+    {"id": "first-fault", "arguments": ["repeated", "1", "1", "256"], "expected": ["22", "8:1/13:3/"]},
+    {"id": "after", "arguments": ["repeated", "4", "-5", "4096"], "expected": ["-17", "12:4/13:3/"]},
+    {"id": "both", "arguments": ["repeated", "1", "1", "8448"], "expected": ["same-fault", "8:1/13:3/"]}
+  ]
+}

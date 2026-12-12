@@ -108,11 +108,20 @@ impl SourceInitializationRecovery {
     ) -> bool {
         let empty = SemanticNode::Empty;
         let opposite = opposite.unwrap_or(&empty);
-        !SemanticExpressionFacts::of_predicate(condition).uses(initializer.variable)
-            && (DefiniteAssignment::holds(opposite, initializer.variable)
-                || DefiniteValues::normal_exit(opposite).is_some_and(|facts| {
-                    facts.get(initializer.variable) == Some(initializer.value)
-                }))
+        // A handler or finally can observe the previous value even when
+        // every normally completing path overwrites it. The proof about
+        // normal exits is useful only after checking the whole prefix.
+        if condition.effects().may_throw()
+            || SemanticExpressionFacts::of_predicate(condition).uses(initializer.variable)
+        {
+            return false;
+        }
+        match DefiniteAssignment::interpret(opposite, initializer.variable, false) {
+            Ok(Some(true)) => true,
+            Ok(Some(false)) => DefiniteValues::normal_exit(opposite)
+                .is_some_and(|facts| facts.get(initializer.variable) == Some(initializer.value)),
+            Ok(None) | Err(()) => false,
+        }
     }
 }
 
@@ -423,10 +432,6 @@ impl PredicateEquality {
 struct DefiniteAssignment;
 
 impl DefiniteAssignment {
-    fn holds(node: &SemanticNode, variable: u32) -> bool {
-        matches!(Self::interpret(node, variable, false), Ok(Some(true)))
-    }
-
     fn interpret(
         node: &SemanticNode,
         variable: u32,
@@ -444,7 +449,7 @@ impl DefiniteAssignment {
                             SemanticExpressionFacts::of_operation(operation).uses(variable)
                         }
                     };
-                    if !defined && uses_variable {
+                    if !defined && (uses_variable || statement.effects().may_throw()) {
                         return Err(());
                     }
                     if statement.result().and_then(|result| result.code_var) == Some(variable) {
@@ -468,7 +473,10 @@ impl DefiniteAssignment {
                 then_node,
                 else_node,
             } => {
-                if !defined && SemanticExpressionFacts::of_predicate(condition).uses(variable) {
+                if !defined
+                    && (condition.effects().may_throw()
+                        || SemanticExpressionFacts::of_predicate(condition).uses(variable))
+                {
                     return Err(());
                 }
                 let then_state = Self::interpret(then_node, variable, defined)?;
@@ -484,8 +492,7 @@ impl DefiniteAssignment {
                 })
             }
             SemanticNode::Leave(leave) => {
-                let facts = SemanticExpressionFacts::of_node(node);
-                if !defined && facts.uses(variable) {
+                if !defined {
                     return Err(());
                 }
                 if leave.condition.is_some() {
@@ -496,6 +503,9 @@ impl DefiniteAssignment {
             }
             SemanticNode::Label { body, .. } => Self::interpret(body, variable, defined),
             node => {
+                if !defined {
+                    return Err(());
+                }
                 let facts = SemanticExpressionFacts::of_node(node);
                 if facts.uses(variable) || facts.definition_count(variable) != 0 {
                     Err(())

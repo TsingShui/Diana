@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "dex-loop-snapshots",
+  "input": "classes.dex",
+  "probe": "decbench_probe.py",
+  "oracle_files": [
+    "LoopSnapshots.java",
+    "LoopSnapshots.smali",
+    "scenarios.json"
+  ],
+  "methods": [
+    {
+      "at": "e0:l0:c0:m1",
+      "member": "LLoopSnapshots;->restore(II)I",
+      "behavior": true,
+      "issues": []
+    },
+    {
+      "at": "e0:l0:c0:m2",
+      "member": "LLoopSnapshots;->rotate(II)I",
+      "behavior": true,
+      "issues": []
+    }
+  ]
+}

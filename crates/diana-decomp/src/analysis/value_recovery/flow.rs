@@ -32,7 +32,7 @@ use planner::ValuePlanner;
 
 /// Scopes receive their number on entry. All descendants are visited before
 /// exit, so a prefix of the old lexical path is exactly a containing interval.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ScopeId(usize);
 
 #[derive(Default)]
@@ -234,6 +234,8 @@ struct EffectFact {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct PredicateUseFact {
+    event: usize,
+    direct_scope: Option<ScopeId>,
     operand_point: crate::ir::analysis::SemanticFlowPoint,
     effect_point: crate::ir::analysis::SemanticFlowPoint,
     domain: ControlDomain,
@@ -1252,6 +1254,17 @@ struct DefinitionClass<'a> {
 struct PredicateTests(BTreeMap<crate::ir::InstructionId, Option<SemanticOperation>>);
 
 impl PredicateTests {
+    /// Only an effect-free test of literal operands is independent of
+    /// its placement in the source-variable schedule.
+    fn needs_occurrence(test: &SemanticOperation) -> bool {
+        test.compound_target().is_some()
+            || test
+                .operands()
+                .iter()
+                .any(|arg| arg.literal_value().is_none())
+            || !test.effects().without_control().is_pure()
+    }
+
     fn variables(&self) -> impl ExactSizeIterator<Item = BoolVariable> + '_ {
         self.0.keys().copied().map(BoolVariable::Instruction)
     }

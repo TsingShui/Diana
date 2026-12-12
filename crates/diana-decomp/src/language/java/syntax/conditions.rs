@@ -45,6 +45,7 @@ struct PredicateCatalog {
     repeated: BTreeSet<InstructionId>,
     literal_tests: BTreeMap<InstructionId, bool>,
     assignment_variables: BTreeSet<u32>,
+    consistent_tests: bool,
     lexical_selections: bool,
 }
 
@@ -278,6 +279,7 @@ impl PredicateCatalog {
             repeated: BTreeSet::new(),
             literal_tests: BTreeMap::new(),
             assignment_variables: BTreeSet::new(),
+            consistent_tests: true,
             lexical_selections: true,
         };
         catalog.visit_node(root);
@@ -296,8 +298,8 @@ impl PredicateCatalog {
                         .flatten();
                     if let Some(previous) = self.tests.insert(test.id, test.clone()) {
                         self.repeated.insert(test.id);
-                        self.lexical_selections =
-                            self.lexical_selections && Self::same_comparison(&previous, test);
+                        self.consistent_tests &= Self::same_comparison(&previous, test);
+                        self.lexical_selections &= self.consistent_tests;
                         if self.literal_tests.get(&test.id).copied() != literal {
                             self.literal_tests.remove(&test.id);
                         }
@@ -421,6 +423,7 @@ struct PathConditionDomain {
     literal_care: OnceCell<Option<Bdd>>,
     boolean_tests: BTreeMap<InstructionId, BooleanTest>,
     has_assignments: bool,
+    consistent_tests: bool,
     lexical_selections: bool,
 }
 
@@ -467,6 +470,7 @@ impl PathConditionDomain {
             literal_care: OnceCell::new(),
             boolean_tests,
             has_assignments,
+            consistent_tests: catalog.consistent_tests,
             lexical_selections: catalog.lexical_selections,
         }
     }
@@ -506,7 +510,19 @@ impl PathConditionDomain {
         let Some(constrained) = self.bdd.constrain(value, care).ok() else {
             return PredicateFact::known(predicate, value);
         };
-        if constrained == value {
+        // A path can determine the answer without eliminating the work.
+        // In particular, the left side of "call() || knownTrue" still
+        // runs and can throw. Keep that occurrence in evaluation order.
+        // The predicate can already be a contradiction in the BDD
+        // before applying path facts, even with several tests between
+        // the two mutually exclusive comparisons.
+        let constant_chain = self.consistent_tests
+            && (value.is_true() || value.is_false())
+            && matches!(
+                predicate.without_negations().0,
+                SemanticPredicate::And(_) | SemanticPredicate::Or(_)
+            );
+        if (constrained == value && !constant_chain) || !predicate.effects().is_pure() {
             return PredicateFact::known(predicate, value);
         }
         let Some((expression, nodes)) = self.bdd.expression(constrained, 1_024).ok().flatten()
@@ -519,6 +535,9 @@ impl PathConditionDomain {
         let Some(replacement) = self.lower(expression) else {
             return PredicateFact::known(predicate, value);
         };
+        if !replacement.effects().is_pure() {
+            return PredicateFact::known(predicate, value);
+        }
         PredicateFact {
             predicate: replacement,
             value: Some(value),
@@ -561,7 +580,11 @@ impl PathConditionDomain {
         left: &SemanticPredicate,
         right: &SemanticPredicate,
     ) -> Result<bool, SemanticFoldError> {
-        if self.is_volatile(left) || self.is_volatile(right) {
+        if !left.effects().is_pure()
+            || !right.effects().is_pure()
+            || self.is_volatile(left)
+            || self.is_volatile(right)
+        {
             return Ok(false);
         }
         let left = self.bdd.compile(&self.predicate_expression(left)?)?;
@@ -1431,10 +1454,17 @@ impl<'a> PathConditionReduction<'a> {
                             selector,
                             cases,
                         }));
+                        let mut arm_state = known;
+                        if region.is_some() {
+                            // A lexical arm can inherit writes via fallthrough.
+                            for case in cases {
+                                self.domain.invalidate_after(&mut arm_state, &case.body);
+                            }
+                        }
                         tasks.extend(cases.iter().rev().map(|case| ReductionTask::Visit {
                             node: &case.body,
                             care,
-                            known: known.clone(),
+                            known: arm_state.clone(),
                         }));
                     }
                     SemanticNode::Try {
@@ -1448,17 +1478,25 @@ impl<'a> PathConditionReduction<'a> {
                             catches,
                             finally_region: finally.as_ref().map(|f| f.region),
                         }));
+                        // An exception can observe any completed write in the try.
+                        // Finally also observes changes made by a selected catch.
+                        let mut catch_state = known.clone();
+                        self.domain.invalidate_after(&mut catch_state, body);
                         if let Some(finally) = finally {
+                            let mut exit_state = catch_state.clone();
+                            for catch in catches {
+                                self.domain.invalidate_after(&mut exit_state, &catch.body);
+                            }
                             tasks.push(ReductionTask::Visit {
                                 node: &finally.body,
                                 care,
-                                known: known.clone(),
+                                known: exit_state,
                             });
                         }
                         tasks.extend(catches.iter().rev().map(|catch| ReductionTask::Visit {
                             node: &catch.body,
                             care,
-                            known: known.clone(),
+                            known: catch_state.clone(),
                         }));
                         tasks.push(ReductionTask::Visit {
                             node: body,
@@ -1493,7 +1531,7 @@ impl<'a> PathConditionReduction<'a> {
                                 true
                             });
                         }
-                        if self.domain.lexical_selections {
+                        {
                             let mut selections =
                                 PathSelections::new(&self.domain, self.types, care);
                             for statement in &mut block.statements {
@@ -1510,7 +1548,7 @@ impl<'a> PathConditionReduction<'a> {
                     }
                     SemanticNode::Leave(leave) => {
                         let mut leave = leave.clone();
-                        if self.domain.lexical_selections && leave.condition.is_none() {
+                        if leave.condition.is_none() {
                             if let Some(value) = leave
                                 .value_mut()
                                 .filter(|value| PathSelections::contains_select(value))
@@ -1608,16 +1646,94 @@ impl<'a> PathSelections<'a> {
     }
 
     fn is_int(&self, value: &SemanticExpression) -> bool {
-        let ty = match value {
-            SemanticExpression::Register(register) => self.types.register_type(register).ok(),
-            SemanticExpression::Literal(literal) => Some(&literal.ty),
-            SemanticExpression::Operation(operation) => operation
-                .result
-                .as_ref()
-                .and_then(|result| self.types.register_type(result).ok()),
-            SemanticExpression::Select { .. } => None,
+        // An arm can itself be a join. Check both sides rather than
+        // inferring the type from one arbitrarily chosen leaf. Limit
+        // repeated inspection when simplifying deep chains bottom-up.
+        let mut pending = smallvec::SmallVec::<[&SemanticExpression; 4]>::new();
+        pending.push(value);
+        for _ in 0..128 {
+            let Some(value) = pending.pop() else {
+                return true;
+            };
+            let ty = match value {
+                SemanticExpression::Register(register) => self.types.register_type(register).ok(),
+                SemanticExpression::Literal(literal) => Some(&literal.ty),
+                SemanticExpression::Operation(operation) => operation
+                    .result
+                    .as_ref()
+                    .and_then(|result| self.types.register_type(result).ok()),
+                SemanticExpression::Select {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    pending.push(when_true);
+                    pending.push(when_false);
+                    continue;
+                }
+            };
+            if ty != Some(&ArgType::INT) {
+                return false;
+            }
+        }
+        false
+    }
+
+    // The selected arm can rely on the enclosing test even when control
+    // flow (a loop or switch, for example) prevents any lexical assumptions.
+    // Work with the comparison at this occurrence, since different copies
+    // of one instruction can have different substituted operands.
+    fn restrict_arm(
+        &mut self,
+        outer: &SemanticPredicate,
+        outcome: bool,
+        value: SemanticExpression,
+    ) -> SemanticExpression {
+        let SemanticExpression::Select {
+            condition,
+            when_true,
+            when_false,
+        } = value
+        else {
+            return value;
         };
-        ty == Some(&ArgType::INT)
+        let known = |condition: &SemanticPredicate| {
+            let (SemanticPredicate::Test(inner), negated) = condition.without_negations() else {
+                return None;
+            };
+            let inner = ComparisonTest::analyze(inner, self.types)?;
+            let mut pending = smallvec::SmallVec::<[(&SemanticPredicate, bool); 4]>::new();
+            pending.push((outer, outcome));
+            while let Some((test, truth)) = pending.pop() {
+                let (test, inverted) = test.without_negations();
+                let truth = truth != inverted;
+                match test {
+                    SemanticPredicate::And(terms) | SemanticPredicate::Or(terms)
+                        if truth == matches!(test, SemanticPredicate::And(_)) =>
+                    {
+                        pending.extend(terms.iter().map(|term| (term, truth)));
+                    }
+                    SemanticPredicate::Test(test) => {
+                        if let Some(proven) = ComparisonTest::analyze(test, self.types) {
+                            if proven.atom == inner.atom {
+                                return Some(truth ^ proven.polarity ^ inner.polarity ^ negated);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        };
+        if let Some(take_true) = known(&condition) {
+            self.changed = true;
+            return if take_true { *when_true } else { *when_false };
+        }
+        SemanticExpression::Select {
+            condition,
+            when_true,
+            when_false,
+        }
     }
 
     fn outcome(&self, condition: &SemanticPredicate) -> Option<bool> {
@@ -1625,6 +1741,24 @@ impl<'a> PathSelections<'a> {
             || self.care.is_false()
             || self.domain.is_volatile(condition)
             || !condition.effects().is_pure()
+        {
+            return None;
+        }
+        // A join can select on a whole short-circuit expression. In
+        // non-lexical regions every leaf must still identify the same
+        // original comparison, including copies in separate arms.
+        if !self.domain.lexical_selections
+            && (!self.domain.consistent_tests
+                || !condition.symbols().iter().all(|symbol| {
+                    let BoolVariable::Instruction(id) = symbol else {
+                        return false;
+                    };
+                    self.domain
+                        .tests
+                        .get(id)
+                        .and_then(|test| ComparisonTest::analyze(test, self.types))
+                        .is_some()
+                }))
         {
             return None;
         }
@@ -1662,6 +1796,8 @@ impl SemanticExpressionTransform for PathSelections<'_> {
                 return if take_true { when_true } else { when_false };
             }
         }
+        let when_true = self.restrict_arm(&condition, true, when_true);
+        let when_false = self.restrict_arm(&condition, false, when_false);
         SemanticExpression::select(condition, when_true, when_false)
     }
 }

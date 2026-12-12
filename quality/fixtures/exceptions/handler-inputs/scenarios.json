@@ -1,0 +1,24 @@
+{
+  "keep": [
+    {"id": "positive", "arguments": ["keep", "1", "21", "0"], "expected": ["21", "12:0/"]},
+    {"id": "negative", "arguments": ["keep", "2", "-7", "0"], "expected": ["-7", "12:0/"]},
+    {"id": "zero", "arguments": ["keep", "0", "0", "0"], "expected": ["0", "12:0/"]},
+    {"id": "fail", "arguments": ["keep", "3", "42", "4096"], "expected": ["0", "12:0/"]},
+    {"id": "min", "arguments": ["keep", "0", "-2147483648", "0"], "expected": ["-2147483648", "12:0/"]}
+  ],
+  "replace": [
+    {"id": "normal", "arguments": ["replace", "1", "7", "0"], "expected": ["308", "5:-1/8:3/"]},
+    {"id": "first", "arguments": ["replace", "1", "7", "32"], "expected": ["23", "5:-1/"]},
+    {"id": "late", "arguments": ["replace", "1", "7", "256"], "expected": ["65", "5:-1/8:3/"]},
+    {"id": "both", "arguments": ["replace", "1", "7", "288"], "expected": ["23", "5:-1/"]},
+    {"id": "wrap", "arguments": ["replace", "2147483647", "2", "0"], "expected": ["-2147483476", "5:-1/8:-2147483647/"]}
+  ],
+  "predicate": [
+    {"id": "keep", "arguments": ["predicate", "0", "9", "0"], "expected": ["-52", "6:0/9:9/"]},
+    {"id": "replace", "arguments": ["predicate", "-2", "7", "0"], "expected": ["-38", "6:-2/9:7/"]},
+    {"id": "early", "arguments": ["predicate", "3", "5", "64"], "expected": ["1", "6:3/"]},
+    {"id": "late-set", "arguments": ["predicate", "-3", "4", "512"], "expected": ["-8", "6:-3/9:4/"]},
+    {"id": "late-keep", "arguments": ["predicate", "4", "8", "512"], "expected": ["4", "6:4/9:8/"]},
+    {"id": "overflow", "arguments": ["predicate", "2147483647", "7", "0"], "expected": ["2147483609", "6:2147483647/9:7/"]}
+  ]
+}

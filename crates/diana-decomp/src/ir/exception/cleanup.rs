@@ -230,6 +230,7 @@ impl<'a> CleanupRecovery<'a> {
             // Shared tails still recover as finally. Copy elision for those
             // tails is withheld in CatchCleanupRecovery so one region cannot
             // delete cleanup still required by another occurrence.
+            let outputs = self.escaping_results(handler);
             let mut copies = BTreeSet::new();
             let mut copy_blocks = BTreeSet::new();
             let mut contractions = Vec::new();
@@ -267,7 +268,10 @@ impl<'a> CleanupRecovery<'a> {
                     let blocks = proof.contracted_normal_blocks(candidate);
                     let retain_entry =
                         closed_family && blocks.is_empty() && proof.retains_normal_entry(candidate);
-                    let complete = retain_entry || proof.fully_contracts_normal_cleanup(&blocks);
+                    let complete = (retain_entry || proof.fully_contracts_normal_cleanup(&blocks))
+                        && outputs
+                            .iter()
+                            .all(|result| proof.values.contains_key(result));
                     let isolated = equivalent
                         && complete
                         && CleanupCopyIsolation::new(self.cfg).proves(
@@ -311,12 +315,10 @@ impl<'a> CleanupRecovery<'a> {
                         let mut contraction_blocks = blocks.clone();
                         contraction_blocks.extend(corridor);
                         let value_bindings = proof.value_bindings();
-                        if closed_family {
-                            if proof.blocks.get(&handler.canonical_entry) == Some(&candidate) {
-                                normal_cleanup.insert(candidate);
-                            } else {
-                                entry_matches = false;
-                            }
+                        if proof.blocks.get(&handler.canonical_entry) == Some(&candidate) {
+                            normal_cleanup.insert(candidate);
+                        } else {
+                            entry_matches = false;
                         }
                         matched = Some((
                             proof.matched_normal,
@@ -345,11 +347,10 @@ impl<'a> CleanupRecovery<'a> {
                 unresolved.insert(handler.id);
                 continue;
             }
-            handler.semantic_entry = handler.canonical_entry;
             let Some(catch_copies) = CatchCleanupRecovery::new(
                 self.cfg,
                 &self.values,
-                handler.semantic_entry,
+                handler.canonical_entry,
                 &owned,
                 &handler.rethrow_blocks,
                 self.normal_dominators,
@@ -364,14 +365,28 @@ impl<'a> CleanupRecovery<'a> {
             copy_blocks.extend(catch_copies.blocks);
             value_bindings.extend(catch_copies.value_bindings);
             contractions.extend(catch_copies.contractions);
-            if closed_family && entry_matches {
-                result.catch_values.extend(catch_values::analyze(
-                    self.cfg,
-                    self.values.graph,
-                    handler,
-                    &normal_cleanup,
-                ));
+            let transfers = if entry_matches {
+                catch_values::analyze(self.cfg, self.values.graph, handler, &normal_cleanup)
+            } else {
+                Vec::new()
+            };
+            if !catch_values::preserves_inputs(
+                self.cfg,
+                self.values.graph,
+                handler,
+                &copies,
+                &transfers,
+            ) {
+                for proof in &mut result.diagnostics {
+                    if proof.handler == handler.id && proof.outcome == CleanupProofOutcome::Proven {
+                        proof.outcome = CleanupProofOutcome::Incomplete;
+                    }
+                }
+                unresolved.insert(handler.id);
+                continue;
             }
+            result.catch_values.extend(transfers);
+            handler.semantic_entry = handler.canonical_entry;
             CleanupContractionClosure::new(self.cfg).expand(&mut contractions);
             handler.kind = HandlerKind::Finally;
             recovered_finally = true;
@@ -410,6 +425,47 @@ impl<'a> CleanupRecovery<'a> {
             }
         }
         Ok(result)
+    }
+
+    /// Pure local writes need not appear in the observable operation
+    /// sequence. A surrounding catch can still read them after the handler
+    /// throws. Without a corresponding normal definition, hoisting such a
+    /// write into a shared finally would overwrite the normal exit state.
+    fn escaping_results(&self, handler: &super::CatchHandler) -> BTreeSet<SsaVar> {
+        let blocks = handler
+            .blocks
+            .iter()
+            .chain(&handler.lexical_blocks)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let mut outputs = BTreeSet::new();
+        for &block in &blocks {
+            let Some(body) = self.cfg.block(block) else {
+                continue;
+            };
+            for insn in &body.insns {
+                if !InstructionEffects::of_tree(insn).is_pure()
+                    || InstructionEffects::is_ssa_bookkeeping(insn)
+                {
+                    continue;
+                }
+                let Some(value) = insn.result.as_ref().and_then(SsaVar::from_reg) else {
+                    continue;
+                };
+                if self.values.graph.value(value).is_some_and(|fact| {
+                    fact.uses.iter().any(|site| {
+                        let consumer = match self.values.graph.use_site(self.cfg, value, *site) {
+                            Some(SsaUseSite::Phi(phi)) => phi.block,
+                            _ => site.instruction.block,
+                        };
+                        !blocks.contains(&consumer)
+                    })
+                }) {
+                    outputs.insert(self.values.copy_root(value));
+                }
+            }
+        }
+        outputs
     }
 
     fn recover_catch_all(handler: &mut super::CatchHandler) {
@@ -1175,6 +1231,9 @@ impl<'a> NormalCleanupCandidates<'a> {
                 .iter()
                 .copied()
                 .filter(|block| !guaranteed.contains(block))
+                // One transparent route to a common suffix is insufficient:
+                // another route can perform part of the cleanup before it.
+                .filter(|block| self.transparent(*block))
                 .filter(|block| {
                     let successors = self.cfg.normal_successors(*block).collect::<Vec<_>>();
                     !successors.is_empty()

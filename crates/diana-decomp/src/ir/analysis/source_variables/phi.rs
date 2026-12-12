@@ -57,6 +57,53 @@ impl CopySource {
     }
 }
 
+/// Writes retained by value recovery. A physical move can now own a
+/// complete expression. It establishes a copy only when every occurrence
+/// still reads the same source directly.
+#[derive(Default)]
+pub(super) struct StatementDefinitions {
+    pub(super) values: BTreeSet<SsaVar>,
+    moves: BTreeMap<SsaVar, Option<SsaVar>>,
+}
+
+impl StatementDefinitions {
+    fn record(&mut self, statement: &SemanticStatement) {
+        let Some(result) = statement.result().and_then(SsaVar::from_reg) else {
+            return;
+        };
+        self.values.insert(result);
+        if let Some(operation) = statement
+            .instruction_ref()
+            .filter(|op| op.insn_type == InsnType::Move)
+        {
+            let source = match operation.operands() {
+                [SemanticExpression::Register(register)] => SsaVar::from_reg(register),
+                _ => None,
+            };
+            self.moves
+                .entry(result)
+                .and_modify(|previous| {
+                    if *previous != source {
+                        *previous = None;
+                    }
+                })
+                .or_insert(source);
+        }
+    }
+
+    fn preserves_move(&self, instruction: &InsnNode) -> bool {
+        let Some(result) = instruction.result.as_ref().and_then(SsaVar::from_reg) else {
+            return false;
+        };
+        let source = instruction
+            .args
+            .first()
+            .and_then(InsnArg::as_register)
+            .and_then(SsaVar::from_reg);
+        source.is_some() && self.moves.get(&result) == Some(&source)
+    }
+}
+
 type CopyFacts = BTreeSet<(u32, CopySource)>;
 
 /// Forward must-analysis for source-variable values already established on
@@ -75,7 +122,7 @@ impl AvailableCopyAnalysis {
         variables: &CodeVariables,
         normal_copies: &BTreeMap<NormalCopySite, Vec<EdgeCopy>>,
         exceptional_copies: &BTreeMap<BlockId, CopyFacts>,
-        statement_definitions: &BTreeSet<SsaVar>,
+        statement_definitions: &StatementDefinitions,
     ) -> Result<Self, SourceVariableError> {
         let universe = Self::universe(
             cfg,
@@ -183,7 +230,7 @@ impl AvailableCopyAnalysis {
         variables: &CodeVariables,
         normal_copies: &BTreeMap<NormalCopySite, Vec<EdgeCopy>>,
         exceptional_copies: &BTreeMap<BlockId, CopyFacts>,
-        statement_definitions: &BTreeSet<SsaVar>,
+        statement_definitions: &StatementDefinitions,
     ) -> Result<CopyFacts, SourceVariableError> {
         let mut facts = CopyFacts::new();
         let has_queries = !normal_copies.is_empty() || !exceptional_copies.is_empty();
@@ -203,7 +250,9 @@ impl AvailableCopyAnalysis {
                     continue;
                 }
                 // Resolve every original identity, including when there is no placement query.
-                if let Some(fact) = Self::instruction_fact(instruction, variables)? {
+                if let Some(fact) =
+                    Self::instruction_fact(instruction, variables, statement_definitions)?
+                {
                     if has_queries {
                         facts.insert(fact);
                     }
@@ -217,31 +266,29 @@ impl AvailableCopyAnalysis {
         facts: &mut CopyFacts,
         instruction: &InsnNode,
         variables: &CodeVariables,
-        statement_definitions: &BTreeSet<SsaVar>,
+        statement_definitions: &StatementDefinitions,
     ) -> Result<(), SourceVariableError> {
-        if instruction.insn_type == InsnType::Phi
-            || !Self::is_statement_definition(instruction, statement_definitions)
-        {
+        if !Self::is_statement_definition(instruction, statement_definitions) {
             return Ok(());
         }
         let Some(result) = instruction.result.as_ref() else {
             return Ok(());
         };
         let destination = Self::variable_of(result, variables)?;
-        let source = Self::instruction_source(instruction, variables)?;
+        let source = Self::instruction_source(instruction, variables, statement_definitions)?;
         Self::define(facts, destination, source);
         Ok(())
     }
 
     fn is_statement_definition(
         instruction: &InsnNode,
-        statement_definitions: &BTreeSet<SsaVar>,
+        statement_definitions: &StatementDefinitions,
     ) -> bool {
         instruction
             .result
             .as_ref()
             .and_then(SsaVar::from_reg)
-            .is_some_and(|value| statement_definitions.contains(&value))
+            .is_some_and(|value| statement_definitions.values.contains(&value))
     }
 
     fn transfer_copy(
@@ -258,14 +305,17 @@ impl AvailableCopyAnalysis {
     fn instruction_fact(
         instruction: &InsnNode,
         variables: &CodeVariables,
+        statement_definitions: &StatementDefinitions,
     ) -> Result<Option<(u32, CopySource)>, SourceVariableError> {
         let Some(result) = instruction.result.as_ref() else {
             return Ok(None);
         };
         let destination = Self::variable_of(result, variables)?;
-        Ok(Self::instruction_source(instruction, variables)?
-            .filter(|source| *source != CopySource::Variable(destination))
-            .map(|source| (destination, source)))
+        Ok(
+            Self::instruction_source(instruction, variables, statement_definitions)?
+                .filter(|source| *source != CopySource::Variable(destination))
+                .map(|source| (destination, source)),
+        )
     }
 
     fn copy_fact(
@@ -280,8 +330,10 @@ impl AvailableCopyAnalysis {
     fn instruction_source(
         instruction: &InsnNode,
         variables: &CodeVariables,
+        statement_definitions: &StatementDefinitions,
     ) -> Result<Option<CopySource>, SourceVariableError> {
         match instruction.insn_type {
+            InsnType::Move if !statement_definitions.preserves_move(instruction) => Ok(None),
             InsnType::Const | InsnType::Move => instruction
                 .args
                 .first()
@@ -458,9 +510,11 @@ impl<'a> SsaCopyResolver<'a> {
 
 #[derive(Default)]
 pub(super) struct SemanticSsaValues {
+    seen_tests: BTreeSet<InstructionId>,
+    replayed: BTreeSet<SsaVar>,
     uses: BTreeSet<SsaVar>,
     operation_results: BTreeSet<SsaVar>,
-    materialized: BTreeSet<SsaVar>,
+    materialized: StatementDefinitions,
 }
 
 impl SemanticSsaValues {
@@ -470,9 +524,11 @@ impl SemanticSsaValues {
         values
     }
 
-    pub(super) fn into_retained_and_definitions(mut self) -> (BTreeSet<SsaVar>, BTreeSet<SsaVar>) {
+    pub(super) fn into_storage(
+        mut self,
+    ) -> (BTreeSet<SsaVar>, StatementDefinitions, BTreeSet<SsaVar>) {
         self.uses.extend(self.operation_results);
-        (self.uses, self.materialized)
+        (self.uses, self.materialized, self.replayed)
     }
 
     pub(super) fn required(
@@ -486,7 +542,13 @@ impl SemanticSsaValues {
         let mut pending = self.uses.iter().copied().collect::<Vec<_>>();
         let mut visited = BTreeSet::new();
         let mut required = BTreeSet::new();
-        let edge_arguments = ContractedEdgeArguments::new(cfg, graph, constants, contractions);
+        let edge_arguments = ContractedEdgeArguments::new(
+            cfg,
+            graph,
+            constants,
+            contractions,
+            &self.materialized.values,
+        );
         while let Some(value) = pending.pop() {
             if !visited.insert(value)
                 // A semantic statement owns its rewritten dependencies. In
@@ -495,7 +557,7 @@ impl SemanticSsaValues {
                 // move's result identity. Following the stale CFG operand
                 // would lower that already-recovered Phi a second time and
                 // place copies before the Select's branch definitions.
-                || self.materialized.contains(&value)
+                || self.materialized.values.contains(&value)
                 || PhiCopies::canonical_constant(constants, value).is_some()
             {
                 continue;
@@ -553,14 +615,27 @@ impl InstructionVisitor for ArgumentDependencies {
 
 impl SemanticVisitor for SemanticSsaValues {
     fn visit_statement(&mut self, statement: &SemanticStatement) {
-        self.materialized
-            .extend(statement.result().and_then(SsaVar::from_reg));
+        self.materialized.record(statement);
         crate::ir::semantic::walk_statement(self, statement);
     }
 
     fn enter_operation(&mut self, operation: &crate::ir::SemanticOperation) {
         self.operation_results
             .extend(operation.result.as_ref().and_then(SsaVar::from_reg));
+        // Structured control can re-evaluate an original comparison after
+        // a branch assignment. Its inputs must keep their incoming versions.
+        if operation.insn_type == InsnType::If
+            && operation.id.is_valid()
+            && !self.seen_tests.insert(operation.id)
+        {
+            self.replayed.extend(
+                operation
+                    .operands()
+                    .iter()
+                    .filter_map(SemanticExpression::as_register)
+                    .filter_map(SsaVar::from_reg),
+            );
+        }
     }
 
     fn visit_register(&mut self, register: &RegisterArg) {
@@ -874,6 +949,7 @@ struct CleanupCaptureSites {
     blocks: BTreeSet<BlockId>,
     throws: BTreeSet<BlockId>,
     operations: BTreeMap<InstructionId, (usize, usize)>,
+    statement_effects: smallvec::SmallVec<[InstructionId; 2]>,
 }
 
 impl CleanupCaptureSites {
@@ -921,17 +997,24 @@ impl SemanticVisitor for CleanupCaptureSites {
     }
 
     fn visit_statement(&mut self, statement: &SemanticStatement) {
-        if let [instruction] = EvaluationInstructions::of_statement(statement).as_slice() {
+        // Folding a literal or a pure arithmetic operand into the thrower
+        // does not move the capture past an observable effect. A second
+        // operation with effects still requires its own capture point.
+        self.statement_effects.clear();
+        crate::ir::semantic::walk_statement(self, statement);
+        if let [instruction] = self.statement_effects.as_slice() {
             if let Some((_, separate)) = self.operations.get_mut(instruction) {
                 *separate += 1;
             }
         }
-        crate::ir::semantic::walk_statement(self, statement);
     }
 
     fn enter_operation(&mut self, operation: &crate::ir::SemanticOperation) {
         if let Some((evaluations, _)) = self.operations.get_mut(&operation.id) {
             *evaluations += 1;
+            self.statement_effects.push(operation.id);
+        } else if !operation.direct_effects().is_pure() {
+            self.statement_effects.push(operation.id);
         }
     }
 }
@@ -1352,7 +1435,7 @@ pub(super) struct ExceptionalCopyPlacement<'a> {
     cfg: &'a CFG,
     variables: &'a CodeVariables,
     liveness: &'a SsaLiveness,
-    statement_definitions: &'a BTreeSet<SsaVar>,
+    statement_definitions: &'a StatementDefinitions,
     required_phis: &'a BTreeSet<SsaVar>,
     semantic: &'a SemanticNode,
     contractions: &'a ControlContractions,
@@ -1366,7 +1449,7 @@ impl<'a> ExceptionalCopyPlacement<'a> {
         cfg: &'a CFG,
         variables: &'a CodeVariables,
         liveness: &'a SsaLiveness,
-        statement_definitions: &'a BTreeSet<SsaVar>,
+        statement_definitions: &'a StatementDefinitions,
         required_phis: &'a BTreeSet<SsaVar>,
         semantic: &'a SemanticNode,
         contractions: &'a ControlContractions,
@@ -1406,7 +1489,7 @@ impl<'a> ExceptionalCopyPlacement<'a> {
                 self.contractions,
                 self.regions,
                 self.values,
-                self.statement_definitions,
+                &self.statement_definitions.values,
                 self.required_phis,
                 self.constants,
             )
@@ -1773,8 +1856,13 @@ impl PhiCopies {
         let mut cleanup_catches = Vec::new();
         let mut variable_types = BTreeMap::<u32, (ArgType, SsaVar, BlockId)>::new();
         let type_lattice = SourceTypeLattice::new(hierarchy);
-        let contracted_arguments =
-            ContractedEdgeArguments::new(cfg, values, constants, contractions);
+        let contracted_arguments = ContractedEdgeArguments::new(
+            cfg,
+            values,
+            constants,
+            contractions,
+            statement_definitions,
+        );
         let copy_resolver = SsaCopyResolver::new(cfg, values, statement_definitions);
         for (&successor, block) in &cfg.blocks {
             for phi in block
@@ -1788,7 +1876,9 @@ impl PhiCopies {
                     .ok_or(SourceVariableError::MissingPhiResult(successor))?;
                 let result_value =
                     SsaVar::from_reg(result).ok_or(SourceVariableError::MissingRegisterIdentity)?;
-                if !required.contains(&result_value) {
+                if !required.contains(&result_value)
+                    && !resolved_phi_types.contains_key(&result_value)
+                {
                     continue;
                 }
                 let destination_variable = result.code_var.ok_or_else(|| {
@@ -1821,6 +1911,11 @@ impl PhiCopies {
                             })?;
                         entry.insert((joined, result_value, successor));
                     }
+                }
+                // An explicit selection owns its assignment. It can use
+                // the type of the original join without duplicating copies.
+                if !required.contains(&result_value) {
+                    continue;
                 }
                 if let Some((handler, plan)) = cleanup_values.0.get(&result_value) {
                     let mut inputs = Vec::with_capacity(plan.inputs.len());
@@ -1860,6 +1955,7 @@ impl PhiCopies {
                     continue;
                 }
                 for argument in contracted_arguments.resolve_all(successor, phi)? {
+                    let predecessors = argument.copy_predecessors(cfg, regions);
                     let Some(value) = argument.value.into_explicit() else {
                         continue;
                     };
@@ -1886,16 +1982,6 @@ impl PhiCopies {
                     ) else {
                         continue;
                     };
-                    // A retained rethrow observes the state after its cleanup
-                    // effects. Projection to the protected body can move a
-                    // copy before the definition of its source.
-                    let predecessors = argument
-                        .edge_kind
-                        .is_exception()
-                        .then(|| regions.elided_rethrow_sources(cfg, argument.predecessor))
-                        .flatten()
-                        .cloned()
-                        .unwrap_or_else(|| BTreeSet::from([argument.predecessor]));
                     for predecessor in predecessors {
                         let destination = result.clone();
                         let source = source.clone();
@@ -2011,7 +2097,7 @@ impl PhiCopies {
         }
     }
 
-    fn canonical_constant(
+    pub(super) fn canonical_constant(
         values: &BTreeMap<SsaVar, InsnArg>,
         mut value: SsaVar,
     ) -> Option<&InsnArg> {
@@ -2133,6 +2219,7 @@ impl PhiTypeAnalysis {
     pub(super) fn solve(
         cfg: &CFG,
         required: &BTreeSet<SsaVar>,
+        statements: &BTreeSet<SsaVar>,
         values: &SsaValueGraph,
         types: &SsaTypeEnvironment,
         constants: &BTreeMap<SsaVar, InsnArg>,
@@ -2152,7 +2239,12 @@ impl PhiTypeAnalysis {
                 let Some(result_value) = SsaVar::from_reg(result) else {
                     continue;
                 };
-                if !required.contains(&result_value) {
+                // Gated recovery can turn a Phi into a statement whose
+                // output no longer shares storage with a typed operand.
+                // Include untyped selections in the same evidence flow.
+                if !required.contains(&result_value)
+                    && (!statements.contains(&result_value) || types.register_type(result).is_ok())
+                {
                     continue;
                 }
                 phis.insert(result_value, (phi, result.clone()));
@@ -2172,8 +2264,15 @@ impl PhiTypeAnalysis {
             let Some((phi, result)) = phis.get(&value) else {
                 continue;
             };
-            let ty = PhiTypeResolver::new(cfg, values, types, constants, hierarchy, &resolved)
-                .resolve(phi, result)?;
+            let ty = match PhiTypeResolver::new(cfg, values, types, constants, hierarchy, &resolved)
+                .resolve(phi, result)
+            {
+                Ok(ty) => ty,
+                Err(TypeConstraintError::UnresolvedValue { .. }) if !required.contains(&value) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if resolved.get(&value) == Some(&ty) {
                 continue;
             }
@@ -2871,8 +2970,13 @@ impl PhiLowering {
         if !self.handler_entries.is_empty() {
             self.seen.insert(block.id);
         }
-        let owns_normal_copies =
-            !block.statements.is_empty() || !self.statement_blocks.contains(&block.id);
+        let has_statement = !block.statements.is_empty();
+        let owns_normal_copies = has_statement || !self.statement_blocks.contains(&block.id);
+        block.statements.retain(|statement| {
+            statement
+                .instruction_ref()
+                .is_none_or(|op| !super::SourceAnnotation::is_identity_copy(op))
+        });
         let mut prefix = if self.handler_blocks.contains(&block.id) {
             Vec::new()
         } else {
@@ -2902,11 +3006,16 @@ impl PhiLowering {
         }
         if owns_normal_copies && !self.normal.by_site.is_empty() {
             let site = NormalCopySite::Block(block.id);
-            let repeats_semantically =
-                !block.statements.is_empty() || self.repeated_semantic_blocks.contains(&block.id);
-            let copies = self
-                .normal
-                .place_block_occurrence(site, repeats_semantically);
+            // A switch can materialize a shared suffix in more than one arm.
+            // Each occurrence of its instructions owns the entire parallel
+            // assignment, including dependent copies. Repeated empty control
+            // anchors still require idempotence.
+            let copies = if has_statement {
+                self.normal.place_at_occurrence(site)
+            } else {
+                self.normal
+                    .place_block_occurrence(site, self.repeated_semantic_blocks.contains(&block.id))
+            };
             if let Some(statements) = copies {
                 block.statements.extend(statements);
             }

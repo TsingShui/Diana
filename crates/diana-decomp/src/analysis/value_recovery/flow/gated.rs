@@ -638,6 +638,14 @@ impl<'a> GatedPhiAnalysis<'a> {
             });
         }
         let required = self.required_by_unrecovered(&live, &recovered_results);
+        // Specialization replaces only explicit semantic uses. A surviving
+        // downstream Phi still reads this merge on its incoming edges.
+        eliminated.extend(
+            specializations
+                .iter()
+                .map(|specialization| specialization.result)
+                .filter(|result| !required.contains(result)),
+        );
         eliminated.extend(
             recovered_results
                 .into_iter()
@@ -1558,6 +1566,7 @@ pub(in crate::analysis::value_recovery) struct PhiExpressionPlacement {
     statements: BTreeMap<BlockId, Vec<SemanticStatement>>,
     recovered: BTreeSet<SsaVar>,
     placed: BTreeSet<BlockId>,
+    with_statements: BTreeSet<BlockId>,
 }
 
 impl PhiExpressionPlacement {
@@ -1575,6 +1584,7 @@ impl PhiExpressionPlacement {
             statements,
             recovered,
             placed: BTreeSet::new(),
+            with_statements: BTreeSet::new(),
         }
     }
 
@@ -1586,6 +1596,13 @@ impl PhiExpressionPlacement {
         mut self,
         root: &mut SemanticNode,
     ) -> Result<(), ValueRecoveryError> {
+        if self.statements.is_empty() {
+            return Ok(());
+        }
+        // A structured edge can reuse a block ID for an empty copy
+        // anchor as well as for its real statement block. Inserting the
+        // selection at both occurrences evaluates its operands twice.
+        crate::ir::SemanticVisitor::visit_node(&mut self, root);
         let body = std::mem::replace(root, SemanticNode::Empty);
         *root = self.fold_node(body)?;
         if let Some(block) = self
@@ -1600,6 +1617,19 @@ impl PhiExpressionPlacement {
     }
 }
 
+impl crate::ir::SemanticVisitor for PhiExpressionPlacement {
+    fn visits_values(&self) -> bool {
+        false
+    }
+    fn enter_node(&mut self, node: &SemanticNode) {
+        if let SemanticNode::BasicBlock(block) = node {
+            if !block.statements.is_empty() && self.statements.contains_key(&block.id) {
+                self.with_statements.insert(block.id);
+            }
+        }
+    }
+}
+
 impl SemanticFolder for PhiExpressionPlacement {
     type Error = ValueRecoveryError;
 
@@ -1607,6 +1637,9 @@ impl SemanticFolder for PhiExpressionPlacement {
         let SemanticNode::BasicBlock(mut block) = node else {
             return Ok(node);
         };
+        if block.statements.is_empty() && self.with_statements.contains(&block.id) {
+            return Ok(SemanticNode::BasicBlock(block));
+        }
         let Some(mut statements) = self.statements.get(&block.id).cloned() else {
             return Ok(SemanticNode::BasicBlock(block));
         };

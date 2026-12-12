@@ -52,6 +52,7 @@ fn a_read_at_its_own_definition_crosses_only_the_earlier_live_range() {
     SemanticLiveness::analyze(
         &root,
         &BTreeSet::from([tracked, crossing, gap, read]),
+        &CopyLiveness::empty(&CFG::new("linear")),
         &mut graph,
         || flow,
     )
@@ -103,6 +104,7 @@ fn checking_singletons_still_requires_every_numbered_flow_point() {
     let outcome = SemanticLiveness::analyze(
         &SemanticNode::Empty,
         &BTreeSet::new(),
+        &CopyLiveness::empty(&CFG::new("linear")),
         &mut InterferenceGraph::for_groups(Some(Groups::default())),
         || Arc::new(SemanticFlowGraph::analyze(&other)),
     );

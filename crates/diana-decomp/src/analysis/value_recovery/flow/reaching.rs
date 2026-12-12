@@ -152,9 +152,59 @@ impl<'a> SemanticReachingAnalysis<'a> {
                     .row(&key)
                     .and_then(|value| reaching.facts.unchanged(value, source, target))
                     .unwrap_or(false)
+                    && !self.crosses_loop_write(flow, key, source, target)
             }
             ReachingModel::Incomplete => false,
         }
+    }
+
+    /// Two visits to a static write in a loop have the same reaching
+    /// definition bit, but can produce different values. Walk only the
+    /// shared strongly connected component and stop at the original read.
+    /// A write beyond that read belongs to a different iteration.
+    fn crosses_loop_write(
+        &self,
+        flow: &SemanticFlowGraph,
+        key: SsaVar,
+        source: SemanticFlowPoint,
+        target: SemanticFlowPoint,
+    ) -> bool {
+        let Some(definitions) = self.graph.definitions.get(&key) else {
+            return false;
+        };
+        if !definitions.iter().any(|d| d.repetitive) {
+            return false;
+        }
+        let reach = flow.indexed_reachability();
+        let Some(component) = reach.topological_component(source) else {
+            return true;
+        };
+        let within = |point| reach.topological_component(point) == Some(component);
+        if !within(target) {
+            return false;
+        }
+        let writes = definitions
+            .iter()
+            .filter(|d| d.repetitive)
+            .filter_map(|d| d.site.map(SemanticFlowPoint::after))
+            .filter(|point| within(*point))
+            .collect::<std::collections::BTreeSet<_>>();
+        if writes.is_empty() {
+            return false;
+        }
+        let mut work = vec![target];
+        let mut visited = std::collections::BTreeSet::default();
+        visited.extend([source, target]);
+        while let Some(point) = work.pop() {
+            if writes.contains(&point) {
+                return true;
+            }
+            work.extend(
+                flow.predecessors(point)
+                    .filter(|&p| within(p) && visited.insert(p)),
+            );
+        }
+        false
     }
 
     pub(super) fn supports(&self, source: SemanticFlowPoint, target: SemanticFlowPoint) -> bool {
