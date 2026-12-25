@@ -335,6 +335,46 @@ fn decompile_class(
     })
 }
 
+fn decompile_method(input: BackendInput, jobs: Option<usize>) -> Result<ClassOutput, DexError> {
+    let mut input = input;
+    let related = std::mem::take(&mut input.related);
+    let parts = build_class_parts(input, jobs)?;
+    let mut declarations: Vec<&ClassNode> = Vec::new();
+    declarations
+        .try_reserve_exact(related.len() + 1)
+        .map_err(|_| DexError::Backend("declaration allocation failed".to_owned()))?;
+    declarations.push(&parts.class);
+    declarations.extend(related.iter().filter_map(|facts| facts.node()));
+    let method_sources = method_sources(&parts.class, &parts.methods);
+    let observer = Arc::new(MethodFailureObserver::default());
+    let analysis_observer: Arc<dyn AnalysisObserver> = observer.clone();
+    let mut decompiler =
+        JavaDecompiler::new(JavaDecompilerConfig::default().with_preserved_dex_names(true))
+            .with_parallel_methods(false)
+            .with_shared_type_hierarchy(hierarchy(&declarations))
+            .with_source_abi(java_abi(&declarations))
+            .with_analysis_observer(analysis_observer);
+    let source = if parts.methods.len() == 1 && parts.methods[0].failure().is_none() {
+        let method_input = parts.methods.into_iter().next().unwrap();
+        let position = method_input.position();
+        let mut cfg = method_input
+            .into_cfg()
+            .map_err(|failure| DexError::Backend(failure.cause().to_owned()))?;
+        decompiler
+            .generate_method_with_context(&parts.class, &parts.class.methods()[position], &mut cfg)
+            .map_err(|error| DexError::Backend(error.to_string()))?
+    } else {
+        decompiler
+            .generate_class_with_nested(&parts.class, parts.methods, parts.nested)
+            .map_err(|error| DexError::Backend(error.to_string()))?
+    };
+    Ok(ClassOutput {
+        source,
+        methods: method_sources,
+        failures: observer.snapshot(),
+    })
+}
+
 impl<'a> Engine<'a> {
     pub fn with_method_jobs(mut self, jobs: usize) -> Self {
         self.jobs = Some(jobs.max(1));
@@ -564,6 +604,26 @@ impl<'a> Engine<'a> {
             request.method.is_none(),
         )?;
         let output = decompile_class(input, self.jobs, true).map_err(RequestError::Backend)?;
+        Ok(ClassSource {
+            class: request.class,
+            text: output.source,
+            methods: output.methods,
+            failures: output.failures,
+        })
+    }
+
+    /// Recover a single method declaration and body without outer class boilerplate.
+    pub fn method_source(&self, request: Request) -> Result<ClassSource, RequestError> {
+        let image = self
+            .image(request.class.dex)
+            .ok_or(RequestError::UnknownDex)?;
+        let input = request::backend_input(
+            image,
+            request.class.class_def,
+            request.method.as_ref(),
+            false,
+        )?;
+        let output = decompile_method(input, self.jobs).map_err(RequestError::Backend)?;
         Ok(ClassSource {
             class: request.class,
             text: output.source,
